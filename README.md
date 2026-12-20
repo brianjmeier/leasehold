@@ -1,5 +1,7 @@
 # Leasehold
 
+[Try the queue demo](https://leasehold.brianmeier.dev/#demo) · [Configure your MCP client](https://leasehold.brianmeier.dev/#quickstart) · [Code map](#code-map)
+
 Leasehold lets coding agents borrow a browser or database through MCP. It
 returns connection details, queues requests when a pool fills up, and cleans
 up resources when clients leave. **If you run Tend, its daemon can manage
@@ -275,6 +277,10 @@ views, events and orphan sweeps have separate modules. Shutdown waits for
 in-flight work before unlocking state. [Boundary tests](test/architecture.test.ts)
 check that the two hosts cannot import each other or leak runtime dependencies
 into embedded code.
+
+The [website](site/) is independent of the runtime. Serve that directory
+with any static HTTP server to preview the demo and configuration picker.
+The demo simulates the queue in the browser and never connects to a daemon.
 
 ## Development
 
