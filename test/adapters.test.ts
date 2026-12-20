@@ -47,6 +47,10 @@ test("Pi loads the extension and only follows local events for standalone pools"
 
 test("every client badge links to a setup guide with a working example", () => {
   const html = read("site/index.html").split('class="wrap clients"')[1]!.split("</div>")[0]!
+  assert.match(
+    html,
+    /<p><a href="https:\/\/github\.com\/brianjmeier\/leasehold\/tree\/main\/adapters#readme"[^>]*>Works with<\/a>/,
+  )
   const links = [...html.matchAll(/<a href="([^"]+)">([\s\S]*?)<\/a>/g)]
   const guides = [
     ["Claude Code", "claude-code"],
