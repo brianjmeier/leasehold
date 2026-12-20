@@ -1,14 +1,16 @@
-import { CHROME_PATHS, PLAYWRIGHT_BINARIES } from "./chrome.ts"
+import { pidAlive } from "../system/process.ts"
+import { writeEnv, clearEnv } from "../system/env.ts"
+import { CHROME_PATHS, PLAYWRIGHT_BINARIES } from "../core/chrome.ts"
 // The machine side of the engine: processes, ports, files.
 import { execFile, execFileSync, spawn } from "node:child_process"
 import { existsSync, mkdirSync, openSync, closeSync, readdirSync, readFileSync } from "node:fs"
-import { lstat, mkdir, readFile, rm, writeFile, rename } from "node:fs/promises"
+import { readFile, rm } from "node:fs/promises"
 import { createConnection, createServer } from "node:net"
 import { homedir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { join } from "node:path"
 
 import { fill, type ReadyCheck, type Variant } from "./config.ts"
-import type { Instance, Runner, Started, Vars } from "./engine.ts"
+import type { Instance, Runner, Started, Vars } from "./engine/index.ts"
 
 export const MARKER = "LEASEHOLD_INSTANCE"
 const POLL_MS = 250
@@ -29,15 +31,6 @@ export const sh = (
 const groupAlive = (pgid: number): boolean => {
   try {
     process.kill(-pgid, 0)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM"
-  }
-}
-
-export const pidAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0)
     return true
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM"
@@ -117,58 +110,6 @@ export const findChrome = (): string | null => {
   const named = process.env.LEASEHOLD_CHROME
   if (named !== undefined && named !== "") return named
   return CHROME_PATHS.find((path) => existsSync(path)) ?? playwrightChrome()
-}
-
-const BEGIN = (lease: string): string => `# >>> leasehold ${lease} >>>`
-const END = (lease: string): string => `# <<< leasehold ${lease} <<<`
-
-export const withoutBlock = (text: string, lease: string): string => {
-  const lines = text.split("\n")
-  const start = lines.indexOf(BEGIN(lease))
-  const end = lines.indexOf(END(lease), start + 1)
-  if (start === -1 || end === -1) return text
-  lines.splice(start, end - start + 1)
-  return lines.join("\n")
-}
-
-// Writes values into an env file between markers that name the lease: lines a person
-// wrote stay, and a later value for the same key wins over the one above it.
-export const withBlock = (text: string, lease: string, values: Readonly<Record<string, string>>): string => {
-  const kept = withoutBlock(text, lease).replace(/\n*$/, "")
-  const body = Object.entries(values).map(([k, v]) => `${k}=${/[\s#"'$]/.test(v) ? JSON.stringify(v) : v}`)
-  return `${kept === "" ? "" : `${kept}\n`}${BEGIN(lease)}\n${body.join("\n")}\n${END(lease)}\n`
-}
-
-// Serialize edits to a shared env file and never replace a file we could not read.
-const edits = new Map<string, Promise<void>>()
-const editEnv = async (file: string, update: (before: string) => string): Promise<void> => {
-  const path = resolve(file)
-  const edit = (edits.get(path) ?? Promise.resolve())
-    .catch(() => {})
-    .then(async () => {
-      const info = await lstat(path).catch((err: NodeJS.ErrnoException) => {
-        if (err.code !== "ENOENT") throw err
-        return null
-      })
-      if (info && !info.isFile()) throw new Error("env file must be a regular file")
-      const before = info ? await readFile(path, "utf8") : ""
-      const after = update(before)
-      if (before === after) return
-      await mkdir(dirname(path), { recursive: true })
-      const temp = path + ".leasehold-" + process.pid
-      await writeFile(temp, after, { mode: info ? info.mode & 0o777 : 0o600, flag: "wx" })
-      try {
-        await rename(temp, path)
-      } finally {
-        await rm(temp, { force: true })
-      }
-    })
-  edits.set(path, edit)
-  try {
-    await edit
-  } finally {
-    if (edits.get(path) === edit) edits.delete(path)
-  }
 }
 
 const bootIdNow = (): string => {
@@ -332,20 +273,8 @@ export const systemRunner = (opts: { readonly bootId?: string } = {}): Runner =>
 
     shell: (command) => sh(command),
 
-    writeEnv: async (path, lease, values) => {
-      try {
-        await editEnv(path, (before) => withBlock(before, lease, values))
-        return null
-      } catch (error) {
-        return (error as Error).message
-      }
-    },
-
-    clearEnv: async (path, lease) => {
-      await editEnv(path, (before) => withoutBlock(before, lease)).catch((err) =>
-        process.stderr.write("leasehold env cleanup: " + err.message + "\n"),
-      )
-    },
+    writeEnv,
+    clearEnv,
 
     removeDir: async (path) => {
       await rm(path, { recursive: true, force: true }).catch(() => undefined)

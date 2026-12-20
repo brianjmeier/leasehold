@@ -1,0 +1,606 @@
+import { placement } from "./placement.ts"
+import { orphanSweep } from "./sweep.ts"
+import { randomBytes } from "node:crypto"
+import { join } from "node:path"
+import type { Asked, EventKind, LeaseAsk, LeaseView, PoolView } from "../../contracts/leases.ts"
+import { hasCapacity, idleAction, leastRecentlyUsed } from "../../core/policy.ts"
+import { fill, type Config, type Pool, type Variant } from "../config.ts"
+import { Journal } from "./events.ts"
+import {
+  instancePrefix,
+  isActive,
+  isLive,
+  varsOf,
+  RUNNING,
+  LeaseError,
+  type Instance,
+  type Lease,
+  type Runner,
+  type Started,
+  type State,
+} from "./model.ts"
+import { duration, Views } from "./views.ts"
+
+const DAY = 24 * 3_600_000
+const mint = (prefix: string): string => `${prefix}-${randomBytes(4).toString("hex")}`
+
+export class Engine {
+  private readonly placement: ReturnType<typeof placement>
+  private readonly views: Views
+  private readonly journal: Journal
+  private readonly sweepOrphans: () => Promise<readonly string[]>
+  private lastSweep = 0
+  private ticking = false
+
+  readonly config: Config
+  readonly state: State
+  private readonly runner: Runner
+  private readonly save: (state: State) => void
+
+  constructor(config: Config, state: State, runner: Runner, save: (state: State) => void) {
+    this.config = config
+    this.state = state
+    this.runner = runner
+    this.save = save
+    this.views = new Views(config, state, () => runner.now())
+    this.placement = placement(state, runner)
+    this.journal = new Journal(state, () => runner.now())
+    this.sweepOrphans = orphanSweep(config, state, runner)
+    for (const lease of Object.values(state.leases)) {
+      lease.asked ??= null
+      lease.sparedUntil ??= 0
+    }
+  }
+
+  private readonly pending = new Set<Promise<void>>()
+
+  private background(task: Promise<void>) {
+    this.pending.add(task)
+    void task
+      .catch((error) => process.stderr.write("leasehold background task failed: " + String(error) + "\n"))
+      .finally(() => this.pending.delete(task))
+  }
+
+  // The daemon stops accepting requests and scheduling ticks before calling this.
+  // A completion can enqueue further work, e.g. stop a launch released mid-flight.
+  async drain(): Promise<void> {
+    while (this.pending.size) await Promise.allSettled([...this.pending])
+  }
+
+  // ---- reading -------------------------------------------------------------
+
+  pool(name: string): Pool {
+    const pool = this.config.pools[name]
+    if (!Object.hasOwn(this.config.pools, name) || pool === undefined)
+      throw new LeaseError(`no pool named ${name}; pools here: ${Object.keys(this.config.pools).join(", ") || "none"}`)
+    return pool
+  }
+
+  lease(id: string): Lease {
+    const lease = this.state.leases[id]
+    if (!Object.hasOwn(this.state.leases, id) || lease === undefined) throw new LeaseError(`no lease ${id}`)
+    return lease
+  }
+
+  instanceOf(lease: Lease) {
+    return this.views.instanceOf(lease)
+  }
+  view(lease: Lease) {
+    return this.views.view(lease)
+  }
+  list(filter?: Parameters<Views["list"]>[0]) {
+    return this.views.list(filter)
+  }
+  pools(): readonly PoolView[] {
+    return this.views.pools()
+  }
+
+  private leasesOn(instance: Instance): Lease[] {
+    return Object.values(this.state.leases).filter((one) => one.instance === instance.id && isLive(one))
+  }
+
+  // ---- events and waiting --------------------------------------------------
+
+  private emit(lease: Lease, kind: EventKind): void {
+    this.journal.emit(lease, kind, this.view(lease).message)
+  }
+
+  private changed(): void {
+    this.save(this.state)
+    this.journal.wake()
+  }
+
+  waitSettled(id: string, timeoutMs: number, signal?: AbortSignal) {
+    return this.journal.waitSettled(() => this.view(this.lease(id)), timeoutMs, signal)
+  }
+
+  eventsSince(since: number, holder: string | null, timeoutMs: number, signal?: AbortSignal) {
+    return this.journal.eventsSince(since, holder, timeoutMs, signal)
+  }
+
+  // ---- asking and giving back ----------------------------------------------
+
+  ask(ask: LeaseAsk): LeaseView {
+    const pool = this.pool(ask.pool)
+    const variant = ask.variant ?? pool.defaultVariant
+    if (!Object.hasOwn(pool.variants, variant))
+      throw new LeaseError(
+        `pool ${pool.name} has no variant ${variant}; it has ${Object.keys(pool.variants).join(", ")}`,
+      )
+    if (ask.holder.id.trim() === "") throw new LeaseError("a lease needs a holder id")
+    const held = Object.values(this.state.leases).find(
+      (one) => isActive(one) && one.holder.id === ask.holder.id && one.pool === pool.name && one.variant === variant,
+    )
+    if (held !== undefined) {
+      if (ask.envFile != null && held.envFile !== ask.envFile)
+        throw new LeaseError("release the current lease before choosing another env file")
+      if (ask.keep !== undefined) held.keep = ask.keep
+      return this.using(held.id)
+    }
+    const now = this.runner.now()
+    const lease: Lease = {
+      id: mint("l"),
+      pool: pool.name,
+      variant,
+      holder: ask.holder,
+      state: "queued",
+      reason: null,
+      instance: null,
+      envFile: ask.envFile ?? null,
+      keep: ask.keep ?? false,
+      createdAt: now,
+      usedAt: now,
+      endedAt: null,
+      asked: null,
+      sparedUntil: 0,
+    }
+    this.state.leases[lease.id] = lease
+    this.admit(pool)
+    if (lease.state === "queued") this.emit(lease, "queued")
+    this.changed()
+    return this.view(lease)
+  }
+
+  // The holder says it still uses its lease: it counts as use, answers a contention ask,
+  // and brings a stopped lease back.
+  using(id: string): LeaseView {
+    const lease = this.lease(id)
+    if (!isActive(lease)) return this.view(lease)
+    const now = this.runner.now()
+    lease.usedAt = now
+    if (lease.asked !== null) {
+      lease.asked = null
+      const contention = this.config.pools[lease.pool]?.contention
+      if (contention != null) lease.sparedUntil = now + contention.spareMs
+    }
+    if (lease.state === "stopped") {
+      lease.state = "queued"
+      lease.reason = null
+      lease.instance = null
+      this.admit(this.pool(lease.pool))
+      if (lease.state === "queued") this.emit(lease, "queued")
+    }
+    this.changed()
+    return this.view(lease)
+  }
+
+  keep(id: string, keep: boolean): LeaseView {
+    const lease = this.lease(id)
+    if (isActive(lease)) {
+      if (keep) lease.asked = null
+      lease.keep = keep
+      lease.usedAt = this.runner.now()
+      this.changed()
+    }
+    return this.view(lease)
+  }
+
+  release(id: string, reason: string | null = null): LeaseView {
+    const lease = this.lease(id)
+    if (!isActive(lease)) return this.view(lease)
+    this.end(lease, "released", reason, "released")
+    this.settleInstances()
+    this.admitAll()
+    this.changed()
+    return this.view(lease)
+  }
+
+  releaseHolder(holder: string, reason: string | null): readonly LeaseView[] {
+    const mine = Object.values(this.state.leases).filter((one) => isActive(one) && one.holder.id === holder)
+    for (const lease of mine) this.end(lease, "released", reason, "released")
+    this.settleInstances()
+    this.admitAll()
+    this.changed()
+    return mine.map((one) => this.view(one))
+  }
+
+  private end(lease: Lease, state: "released" | "failed" | "stopped", reason: string | null, kind: EventKind): void {
+    const instance = this.instanceOf(lease)
+    lease.state = state
+    lease.reason = reason
+    lease.asked = null
+    if (state !== "stopped") lease.endedAt = this.runner.now()
+    if (lease.envFile !== null) this.background(this.runner.clearEnv(lease.envFile, lease.id))
+    // A running writer must exit before its data directory can be removed.
+    if (state !== "stopped" && this.keepsDir(lease) && (instance === null || instance.state === "stopped")) {
+      this.background(this.runner.removeDir(this.leaseDir(lease)))
+    }
+    this.emit(lease, kind)
+  }
+
+  private keepsDir(lease: Lease): boolean {
+    const pool = this.config.pools[lease.pool]
+    return pool !== undefined && pool.idlePolicy === "stop" && pool.mode === "dedicated"
+  }
+
+  private leaseDir(lease: Lease): string {
+    return join(this.config.home, "leases", lease.id)
+  }
+
+  // ---- starting ------------------------------------------------------------
+
+  private admitAll(): void {
+    for (const pool of Object.values(this.config.pools)) this.admit(pool)
+  }
+
+  private admit(pool: Pool): void {
+    for (const lease of this.views.queue(pool.name)) {
+      if (pool.mode === "shared") {
+        const live = Object.values(this.state.instances).find(
+          (one) =>
+            one.pool === pool.name &&
+            one.variant === lease.variant &&
+            (one.state === "starting" || one.state === "ready"),
+        )
+        if (live !== undefined) {
+          this.attach(lease, live)
+          continue
+        }
+      }
+      if (
+        this.keepsDir(lease) &&
+        Object.values(this.state.instances).some(
+          (one) => one.workdir === this.leaseDir(lease) && one.state === "stopping",
+        )
+      )
+        return
+      if (!hasCapacity(this.views.running(pool.name), 0, pool.maxRunning)) return
+      const slot = this.placement.freeSlots(pool)[0]
+      if (slot === undefined) return
+      this.launch(pool, lease, slot)
+    }
+  }
+
+  private attach(lease: Lease, instance: Instance): void {
+    lease.instance = instance.id
+    instance.emptySince = null
+    lease.state = instance.state === "ready" ? "ready" : "starting"
+    if (lease.state === "ready") {
+      lease.usedAt = this.runner.now()
+      this.publish(lease, instance)
+    } else this.emit(lease, "starting")
+  }
+
+  private publish(lease: Lease, instance: Instance): void {
+    if (lease.envFile === null) {
+      this.emit(lease, "ready")
+      return
+    }
+    lease.state = "starting"
+    this.background(
+      this.runner
+        .writeEnv(lease.envFile, lease.id, instance.outputs)
+        .catch((e: Error) => e.message)
+        .then((error) => {
+          if (lease.state !== "starting" || lease.instance !== instance.id) return
+          if (error !== null) {
+            this.end(lease, "failed", "cannot update env file: " + error, "failed")
+            this.settleInstances()
+          } else {
+            lease.state = "ready"
+            this.emit(lease, "ready")
+          }
+          this.changed()
+        }),
+    )
+  }
+
+  private launch(pool: Pool, lease: Lease, slot: number): void {
+    const id = mint(instancePrefix(this.config.home, pool.name))
+    const keepsDir = this.keepsDir(lease)
+    const instance: Instance = {
+      id,
+      pool: pool.name,
+      variant: lease.variant,
+      slot,
+      port: this.placement.portOf(pool, slot),
+      workdir: keepsDir ? this.leaseDir(lease) : join(this.config.home, "instances", id),
+      keepsDir,
+      pgid: null,
+      boot: null,
+      state: "starting",
+      reason: null,
+      outputs: {},
+      startedAt: this.runner.now(),
+      emptySince: null,
+      activity: null,
+    }
+    this.state.instances[id] = instance
+    this.attach(lease, instance)
+    this.background(this.placement.start(pool, instance).then((result) => this.started(pool, instance, result)))
+  }
+
+  private started(pool: Pool, instance: Instance, started: Started): void {
+    const variant = pool.variants[instance.variant] as Variant
+    if (instance.state !== "starting") {
+      // Everyone let go while it started: make sure nothing is left.
+      if (started.kind === "started") instance.pgid = started.pgid
+      this.background(this.takeDown(instance, variant))
+      return
+    }
+    const leases = this.leasesOn(instance)
+    if (started.kind === "failed") {
+      instance.state = "failed"
+      instance.reason = started.why
+      for (const lease of leases) this.end(lease, "failed", started.why, "failed")
+      this.background(this.runner.removeDir(instance.workdir))
+    } else {
+      instance.pgid = started.pgid
+      instance.boot = started.boot
+      instance.state = "ready"
+      const vars = varsOf(instance, null)
+      instance.outputs = Object.fromEntries(Object.entries(variant.outputs).map(([k, v]) => [k, fill(v, vars)]))
+      const now = this.runner.now()
+      for (const lease of leases) {
+        lease.state = "ready"
+        lease.usedAt = now
+        this.publish(lease, instance)
+      }
+    }
+    this.settleInstances()
+    this.admitAll()
+    this.changed()
+  }
+
+  // ---- taking down ---------------------------------------------------------
+
+  private settleInstances(): void {
+    const now = this.runner.now()
+    for (const instance of Object.values(this.state.instances)) {
+      if (instance.state !== "ready" && instance.state !== "starting") continue
+      if (this.leasesOn(instance).length > 0) {
+        instance.emptySince = null
+        continue
+      }
+      const pool = this.config.pools[instance.pool]
+      instance.emptySince ??= now
+      if (
+        pool !== undefined &&
+        pool.mode === "shared" &&
+        instance.state === "ready" &&
+        now - instance.emptySince < pool.lingerMs
+      )
+        continue
+      if (instance.state === "starting") {
+        // bringUp sees this when it returns and takes down whatever it started.
+        instance.state = "stopping"
+        instance.reason = "nobody holds it any more"
+        continue
+      }
+      this.background(this.takeDown(instance, pool?.variants[instance.variant] ?? null))
+    }
+  }
+
+  private async takeDown(
+    instance: Instance,
+    variant: Variant | null,
+    reason = "nobody holds it any more",
+  ): Promise<void> {
+    if (instance.state === "ready") {
+      instance.state = "stopping"
+      instance.reason = reason
+    }
+    try {
+      if (variant !== null) await this.runner.stop(instance, variant, varsOf(instance, null))
+      else if (instance.pgid !== null) this.runner.killGroups([instance.pgid])
+      const owner = Object.values(this.state.leases).find((one) => this.leaseDir(one) === instance.workdir)
+      const dirKept = instance.keepsDir && owner !== undefined && isActive(owner)
+      if (!dirKept) await this.runner.removeDir(instance.workdir)
+    } finally {
+      if (instance.state === "stopping" || instance.state === "failed")
+        instance.state = instance.state === "failed" ? "failed" : "stopped"
+      instance.pgid = null
+      this.prune()
+      this.admitAll()
+      this.changed()
+    }
+  }
+
+  private prune(): void {
+    const now = this.runner.now()
+    for (const [id, lease] of Object.entries(this.state.leases))
+      if (!isActive(lease) && lease.endedAt !== null && now - lease.endedAt > DAY) delete this.state.leases[id]
+    for (const [id, instance] of Object.entries(this.state.instances)) {
+      if (RUNNING.includes(instance.state) || instance.pgid !== null) continue
+      if (!Object.values(this.state.leases).some((one) => one.instance === id)) delete this.state.instances[id]
+    }
+  }
+
+  private lost(instance: Instance, why: string, kind: EventKind = "failed"): void {
+    instance.state = "failed"
+    instance.reason = why
+    for (const lease of this.leasesOn(instance)) this.end(lease, "failed", why, kind)
+  }
+
+  // ---- the beat ------------------------------------------------------------
+
+  // Brings state left by a previous daemon in line with what still runs.
+  recover(marked: ReadonlyMap<string, readonly number[]>): void {
+    const boot = this.runner.bootId()
+    for (const instance of Object.values(this.state.instances)) {
+      // Process group IDs can be recycled even during one boot. Verify an inherited
+      // marker before adopting a group or sending it any signal from saved state.
+      const groups = marked.get(instance.id) ?? []
+      const owned = instance.boot === boot && instance.pgid !== null && groups.includes(instance.pgid)
+      if (instance.state === "starting") {
+        if (groups.length) this.runner.killGroups(groups)
+        instance.state = "failed"
+        instance.reason = "leasehold restarted while it was starting"
+        instance.pgid = null
+        for (const lease of this.leasesOn(instance)) {
+          lease.state = "queued"
+          lease.instance = null
+        }
+      } else if (instance.state === "stopping") {
+        if (owned) this.runner.killGroups(groups)
+        instance.state = "stopped"
+        instance.pgid = null
+      } else if (instance.state === "ready" && (!owned || !this.runner.alive(instance))) {
+        this.lost(
+          instance,
+          instance.boot !== boot
+            ? "the machine restarted"
+            : "the original process group could not be verified after restart",
+        )
+        instance.pgid = null
+      }
+    }
+    for (const lease of Object.values(this.state.leases)) {
+      const instance = this.instanceOf(lease)
+      if (lease.state === "starting" && instance?.state === "ready") this.publish(lease, instance)
+    }
+    this.prune()
+    this.admitAll()
+    this.changed()
+  }
+
+  async tick(): Promise<void> {
+    if (this.ticking) return
+    this.ticking = true
+    try {
+      await this.beat()
+    } finally {
+      this.ticking = false
+    }
+  }
+
+  private async beat(): Promise<void> {
+    const now = this.runner.now()
+    for (const instance of Object.values(this.state.instances)) {
+      if (instance.state !== "ready") continue
+      const pool = this.config.pools[instance.pool]
+      const variant = pool?.variants[instance.variant]
+      if (pool === undefined || variant === undefined) {
+        this.lost(instance, "its pool is no longer in the config", "killed")
+        this.background(this.takeDown(instance, null))
+        continue
+      }
+      if (!this.runner.alive(instance)) {
+        this.lost(instance, "it exited on its own")
+        this.background(this.takeDown(instance, variant))
+        continue
+      }
+      if (pool.maxMemoryMb !== null) {
+        const used = await this.runner.memoryMb(instance)
+        if (instance.state !== "ready") continue
+        if (used !== null && used > pool.maxMemoryMb) {
+          this.lost(
+            instance,
+            `it used ${Math.round(used)} MB, over the ${pool.name} pool's ${pool.maxMemoryMb} MB cap, so it was stopped to protect the machine`,
+            "killed",
+          )
+          this.background(this.takeDown(instance, variant))
+          continue
+        }
+      }
+      if (variant.activity !== null) {
+        const seen = await this.runner
+          .activity(variant, { ...varsOf(instance, null), ...instance.outputs })
+          .catch(() => null)
+        if (seen !== null) {
+          const counted = /^\d+$/.test(seen)
+            ? Number(seen) > 0
+            : instance.activity !== null && seen !== instance.activity
+          if (counted)
+            for (const lease of this.leasesOn(instance)) {
+              lease.usedAt = Math.max(now, lease.usedAt)
+              lease.asked = null
+            }
+          instance.activity = seen
+        }
+      }
+    }
+    for (const lease of Object.values(this.state.leases)) {
+      if (!isActive(lease)) continue
+      const pool = this.config.pools[lease.pool]
+      if (lease.holder.pid !== null && !this.runner.holderAlive(lease.holder.pid))
+        this.end(lease, "released", `its holder (pid ${lease.holder.pid}) exited`, "reaped")
+      else if (pool === undefined) this.end(lease, "failed", "its pool is no longer in the config", "failed")
+      else if (
+        lease.state === "ready" &&
+        idleAction(pool.idlePolicy, lease.keep, now - lease.usedAt, pool.idleMs) !== null
+      ) {
+        const why = `unused for ${duration(now - lease.usedAt)}`
+        if (this.keepsDir(lease)) this.end(lease, "stopped", why, "stopped")
+        else this.end(lease, "released", why, "reaped")
+      } else if (lease.state === "stopped" && now - lease.usedAt >= Math.max(DAY, pool.idleMs * 2))
+        this.end(lease, "released", `stopped and unused for ${duration(now - lease.usedAt)}`, "reaped")
+    }
+    this.contend(now)
+    this.settleInstances()
+    this.admitAll()
+    if (now - this.lastSweep >= this.config.sweepEveryMs) {
+      this.lastSweep = now
+      await this.sweep()
+    }
+    this.changed()
+  }
+
+  // A full pool with someone waiting asks one holder at a time whether it still needs its
+  // instance, least recently used first; one that does not answer is released or spared.
+  private contend(now: number): void {
+    for (const pool of Object.values(this.config.pools)) {
+      const contention = pool.contention
+      if (contention === null) continue
+      const waiter = this.views.queue(pool.name)[0]
+      const ready = Object.values(this.state.leases).filter((one) => one.pool === pool.name && one.state === "ready")
+      for (const one of ready) if (one.asked?.for !== waiter?.id) one.asked = null
+      const open = ready.filter((one) => one.asked !== null)
+      if (waiter === undefined || this.views.running(pool.name) < pool.maxRunning) {
+        for (const one of open) one.asked = null
+        continue
+      }
+      const late = open.find((one) => now - (one.asked as Asked).at >= contention.answerWithinMs)
+      if (late !== undefined) {
+        if (contention.unanswered === "release") {
+          const why = `${waiter.holder.label ?? waiter.holder.id} was waiting and it did not answer within ${duration(contention.answerWithinMs)}`
+          if (this.keepsDir(late)) this.end(late, "stopped", why, "stopped")
+          else this.end(late, "released", why, "reaped")
+        } else {
+          late.asked = null
+          late.sparedUntil = now + contention.spareMs
+        }
+        continue
+      }
+      if (open.length > 0) continue
+      const candidate = leastRecentlyUsed(
+        ready.filter(
+          (one) =>
+            !one.keep &&
+            one.sparedUntil <= now &&
+            now - one.usedAt >= contention.askAfterMs &&
+            one.holder.id !== waiter.holder.id,
+        ),
+        (one) => one.usedAt,
+        (one) => one.id,
+      )
+      if (candidate === null) continue
+      candidate.asked = { at: now, for: waiter.id }
+      this.emit(candidate, "asked")
+    }
+  }
+
+  sweep(): Promise<readonly string[]> {
+    return this.sweepOrphans()
+  }
+}

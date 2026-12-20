@@ -1,7 +1,7 @@
-import { CHROME, chromeArgs } from "./chrome.ts"
+import { CHROME, chromeArgs } from "../core/chrome.ts"
 // What a machine's pools are. Everything a pool does is described here, so a new kind
 // of resource is a config entry, not code.
-import { ANSWER_WITHIN_MS, ASK_AFTER_MS, MINUTE, SPARED_MS } from "./policy.ts"
+import { ANSWER_WITHIN_MS, ASK_AFTER_MS, MINUTE, SPARED_MS } from "../core/policy.ts"
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -307,3 +307,5 @@ export const fill = (template: string, vars: Readonly<Record<string, string>>): 
   template.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (whole, key: string) =>
     Object.hasOwn(vars, key) ? (vars[key] as string) : whole,
   )
+
+export const socketPath = (home: string): string => process.env.LEASEHOLD_SOCKET ?? join(home, "leasehold.sock")

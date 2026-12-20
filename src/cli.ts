@@ -5,12 +5,15 @@ import { readFileSync } from "node:fs"
 import { basename, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
-import { defaultConfigPath, defaultHome, loadConfig } from "./config.ts"
-import { tendClient, tendSocket } from "./tend.ts"
-import { connect } from "./client.ts"
-import { AlreadyRunning, startDaemon } from "./daemon.ts"
-import { guardCommand, type LeaseEvent, type LeaseView, type PoolView } from "./engine.ts"
-import { defaultMcpOptions, serveMcp } from "./mcp.ts"
+import { defaultConfigPath, defaultHome, loadConfig } from "./standalone/config.ts"
+import { tendClient } from "./tend/service.ts"
+import { tendSocket } from "./tend/session.ts"
+import { connect } from "./standalone/client.ts"
+import { standaloneService } from "./standalone/service.ts"
+import { guardCommand } from "./standalone/guard.ts"
+import type { LeaseEvent, LeaseView, PoolView } from "./contracts/leases.ts"
+import { defaultMcpOptions } from "./mcp/options.ts"
+import { serveMcp } from "./mcp/server.ts"
 
 const HELP = `leasehold: lease machine resources to agents, and take them back.
 
@@ -128,6 +131,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
 
   switch (command) {
     case "daemon": {
+      const { AlreadyRunning, startDaemon } = await import("./standalone/daemon.ts")
       try {
         const daemon = await startDaemon()
         process.stderr.write(`leasehold ${process.pid} serving ${daemon.socket}\n`)
@@ -155,7 +159,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
         prefix: values.prefix ?? defaults.prefix,
         admin: values.admin === true || defaults.admin,
       }
-      if (!socket) await serveMcp(client, options)
+      if (!socket) await serveMcp(standaloneService(client), options)
       else {
         if (options.admin) throw new Error("Tend controls administration of its own pools.")
         const proxy = await tendClient(socket, options.holder)

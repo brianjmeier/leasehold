@@ -7,9 +7,9 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { Client } from "@modelcontextprotocol/client"
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
-import { parseConfig } from "../src/config.ts"
-import { startDaemon } from "../src/daemon.ts"
-import type { LeaseView } from "../src/engine.ts"
+import { parseConfig } from "../src/standalone/config.ts"
+import { startDaemon } from "../src/standalone/daemon.ts"
+import type { LeaseView } from "../src/standalone/engine/index.ts"
 
 test("two SDK clients share a process and respect holder and pool limits", async () => {
   const home = mkdtempSync(join(tmpdir(), "lh-sdk-"))

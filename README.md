@@ -254,6 +254,28 @@ Every route speaks JSON.
 | The database cannot start | Verify the workspace contains the Supabase configuration and Docker is running. Check the first failed migration. |
 | The MCP client shows no tools | Use the absolute executable path and check the Tendy role has the pool's lease and held tools. |
 
+## Code map
+
+The [CLI](src/cli.ts) selects a host once. Both hosts implement
+[LeaseService](src/contracts/leases.ts), so a new MCP tool can call the
+same operation in either mode.
+
+| Directory | Responsibility |
+| --- | --- |
+| [core](src/core/) | Pure policy, durable record transitions and Chrome launch arguments. Hosts can embed these without Node. |
+| [contracts](src/contracts/) | Lease operations and views, plus the versioned [Tend socket protocol](src/contracts/tend.ts) shared with the daemon. |
+| [mcp](src/mcp/) | Stdio framing, MCP negotiation, tool schemas, workspace and holder checks. |
+| [tend](src/tend/) | One socket session, heartbeats and session-local lease IDs. The host supplies resource state. |
+| [standalone](src/standalone/) | Configuration, HTTP client, daemon, process runner and the [engine](src/standalone/engine/). |
+| [system](src/system/) | Unix socket I/O, process liveness and atomic env file edits shared by both hosts. |
+
+Only the standalone engine admits and starts local processes. Its state
+changes run through [Engine](src/standalone/engine/engine.ts). Port placement,
+views, events and orphan sweeps have separate modules. Shutdown waits for
+in-flight work before unlocking state. [Boundary tests](test/architecture.test.ts)
+check that the two hosts cannot import each other or leak runtime dependencies
+into embedded code.
+
 ## Development
 
 ```sh

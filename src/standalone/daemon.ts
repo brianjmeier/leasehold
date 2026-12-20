@@ -14,13 +14,11 @@ import {
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { join } from "node:path"
 
-import { loadConfig, type Config } from "./config.ts"
-import { emptyState, Engine, guardCommand, LeaseError, type Runner, type State } from "./engine.ts"
+import { loadConfig, socketPath, type Config } from "./config.ts"
+import { emptyState, Engine, guardCommand, LeaseError, type Runner, type State } from "./engine/index.ts"
 import { strays, systemRunner } from "./runner.ts"
 
-export const VERSION = "0.1.0"
-
-export const socketPath = (home: string): string => process.env.LEASEHOLD_SOCKET ?? join(home, "leasehold.sock")
+import { VERSION } from "../version.ts"
 
 const readState = (path: string): State => {
   if (!existsSync(path)) return emptyState()
@@ -173,10 +171,11 @@ const serve = async (
     throw new HttpError(404, `no route ${method} ${url.pathname}`)
   }
 
+  const requests = new Set<Promise<void>>()
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const abort = new AbortController()
     res.on("close", () => abort.abort())
-    route(req, abort.signal).then(
+    const task = route(req, abort.signal).then(
       (answer) => {
         res.writeHead(200, { "content-type": "application/json" })
         res.end(JSON.stringify(answer))
@@ -187,6 +186,8 @@ const serve = async (
         res.end(JSON.stringify({ error: (error as Error).message }))
       },
     )
+    requests.add(task)
+    void task.finally(() => requests.delete(task))
   })
 
   if (existsSync(socket)) {
@@ -215,18 +216,30 @@ const serve = async (
     throw error
   }
 
-  const timer = setInterval(
-    () => void engine.tick().catch((error: unknown) => process.stderr.write(`tick: ${(error as Error).stack}\n`)),
-    config.tickMs,
-  )
+  let running: Promise<void> | undefined
+  const timer = setInterval(() => {
+    running ??= engine
+      .tick()
+      .catch((error: unknown) => {
+        process.stderr.write("tick: " + String(error) + "\n")
+      })
+      .finally(() => {
+        running = undefined
+      })
+  }, config.tickMs)
   timer.unref()
 
-  const close = async (): Promise<void> => {
+  async function shutdown() {
     clearInterval(timer)
+    const stopped = new Promise<void>((resolve) => server.close(() => resolve()))
     server.closeAllConnections()
-    await new Promise<void>((resolve) => server.close(() => resolve()))
+    await Promise.all([stopped, running])
+    await Promise.allSettled([...requests])
+    await engine.drain()
     unlock()
   }
+  let closing: Promise<void> | undefined
+  const close = () => (closing ??= shutdown())
 
   return { engine, socket, close }
 }

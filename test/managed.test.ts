@@ -9,8 +9,8 @@ import {
   released,
   decide,
   type Managed,
-} from "../src/managed.ts"
-import { ANSWER_WITHIN_MS, LIVE_WAIT_MS, MINUTE } from "../src/policy.ts"
+} from "../src/core/managed.ts"
+import { ANSWER_WITHIN_MS, LIVE_WAIT_MS, MINUTE } from "../src/core/policy.ts"
 
 const ask = (at: number) => requested(null, { tier: "small" }, { wanted: "db", workdir: "tmp", at }, false)
 

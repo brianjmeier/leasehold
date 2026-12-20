@@ -78,6 +78,14 @@ for (const attached of [true, false])
             },
           }),
         )
+        const tools = (await client.listTools()).tools
+        assert.equal(tools.length, 6)
+        const description = tools.find((tool) => tool.name === "lease")?.description
+        assert.match(description ?? "", /default headless/)
+        assert.doesNotMatch(description ?? "", /undefined/)
+        const invalid = await client.callTool({ name: "lease", arguments: { pool: "chrome", waitMs: -1 } })
+        assert.equal(invalid.isError, true)
+        assert.deepEqual(actions, ["open"])
         const result = await client.callTool({ name: "lease", arguments: { pool: "chrome" } })
         assert.equal(result.isError, false)
         assert.match(JSON.stringify(result.structuredContent), /CDP_WS_ENDPOINT/)

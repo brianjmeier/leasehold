@@ -1,0 +1,86 @@
+export type Holder = { readonly id: string; readonly pid: number | null; readonly label: string | null }
+
+// stopped: idle under idlePolicy "stop": nothing runs, but the lease and its workdir stay.
+export type LeaseState = "queued" | "starting" | "ready" | "stopped" | "released" | "failed"
+
+export type Asked = { readonly at: number; readonly for: string }
+
+export type EventKind =
+  | "queued"
+  | "starting"
+  | "ready"
+  | "failed"
+  | "stopped"
+  | "released"
+  | "reaped"
+  | "killed"
+  | "asked"
+
+export type LeaseEvent = {
+  readonly pool: string
+  readonly seq: number
+  readonly at: number
+  readonly lease: string
+  readonly holder: string
+  readonly kind: EventKind
+  readonly message: string
+}
+
+export type LeaseAsk = {
+  readonly pool: string
+  readonly variant?: string | null
+  readonly holder: Holder
+  readonly envFile?: string | null
+  readonly keep?: boolean
+}
+
+export type LeaseView = {
+  readonly id: string
+  readonly pool: string
+  readonly variant: string
+  readonly state: LeaseState
+  readonly holder: Holder
+  readonly reason: string | null
+  readonly outputs: Readonly<Record<string, string>> | null
+  readonly port: number | null
+  readonly envFile: string | null
+  readonly keep: boolean
+  readonly position: number | null
+  readonly idleLeftMs: number | null
+  readonly asked: Asked | null
+  readonly message: string
+}
+
+export type PoolView = {
+  readonly name: string
+  readonly description: string
+  readonly mode: string
+  readonly idlePolicy: string
+  readonly variants: readonly string[]
+  readonly defaultVariant: string
+  readonly running: number
+  readonly maxRunning: number
+  readonly waiting: number
+  readonly idleMs: number
+}
+
+// Only the fields needed to describe tools are common to every host.
+export type PoolInfo = Pick<PoolView, "name" | "description" | "variants" | "defaultVariant">
+export type Events = { readonly seq: number; readonly events: readonly LeaseEvent[] }
+export type Supervisor = {
+  sweep(): Promise<{ swept: readonly string[] }>
+  strays(pool?: string): Promise<readonly { pid: number; rssMb: number; command: string }[]>
+}
+
+export interface LeaseService {
+  pools(): Promise<readonly PoolInfo[]>
+  ask(input: LeaseAsk): Promise<LeaseView>
+  list(holder?: string): Promise<readonly LeaseView[]>
+  get(id: string): Promise<LeaseView>
+  wait(id: string, timeoutMs: number): Promise<LeaseView>
+  using(id: string): Promise<LeaseView>
+  keep(id: string, kept: boolean): Promise<LeaseView>
+  release(id: string, reason: string): Promise<LeaseView>
+  events?(since: number, holder: string, timeoutMs: number): Promise<Events>
+  readonly supervisor?: Supervisor
+}

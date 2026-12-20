@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
-import { parseConfig } from "../src/config.ts"
+import { parseConfig } from "../src/standalone/config.ts"
 import {
   instancePrefix,
   emptyState,
@@ -10,7 +10,7 @@ import {
   type Instance,
   type Runner,
   type Started,
-} from "../src/engine.ts"
+} from "../src/standalone/engine/index.ts"
 
 const MIN = 60_000
 

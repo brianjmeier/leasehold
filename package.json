@@ -21,12 +21,13 @@
     "typescript": "^5.8.3"
   },
   "exports": {
-    "./policy": "./src/policy.ts",
-    "./managed": "./src/managed.ts",
-    "./chrome": "./src/chrome.ts",
-    "./client": "./src/client.ts",
-    "./config": "./src/config.ts",
-    "./engine": "./src/engine.ts"
+    "./policy": "./src/core/policy.ts",
+    "./managed": "./src/core/managed.ts",
+    "./chrome": "./src/core/chrome.ts",
+    "./client": "./src/standalone/client.ts",
+    "./config": "./src/standalone/config.ts",
+    "./engine": "./src/standalone/engine/index.ts",
+    "./tend-protocol": "./src/contracts/tend.ts"
   },
   "repository": {
     "type": "git",

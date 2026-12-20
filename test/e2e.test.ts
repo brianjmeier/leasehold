@@ -6,11 +6,11 @@ import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { after, before, describe, test } from "node:test"
 
-import { connect, type Client } from "../src/client.ts"
-import { parseConfig } from "../src/config.ts"
-import { AlreadyRunning, startDaemon, type Daemon } from "../src/daemon.ts"
-import { instancePrefix, type LeaseView } from "../src/engine.ts"
-import { findChrome } from "../src/runner.ts"
+import { connect, type Client } from "../src/standalone/client.ts"
+import { parseConfig } from "../src/standalone/config.ts"
+import { AlreadyRunning, startDaemon, type Daemon } from "../src/standalone/daemon.ts"
+import { instancePrefix, type LeaseView } from "../src/standalone/engine/index.ts"
+import { findChrome, systemRunner } from "../src/standalone/runner.ts"
 
 const CLI = new URL("../src/cli.ts", import.meta.url).pathname
 const SERVER = "require('http').createServer((q,r)=>r.end('ok '+process.pid)).listen(+process.argv.at(-1),'127.0.0.1')"
@@ -283,4 +283,42 @@ describe("leasehold end to end", () => {
       await until("every Chrome process of the lease is gone", () => !groupAlive(pgid), 10_000)
     },
   )
+})
+
+test("shutdown keeps the state lock until the last sweep has completed", async () => {
+  const home = mkdtempSync(join(tmpdir(), "lh-drain-"))
+  const config = parseConfig({ tickMs: 50 }, home)
+  let begin!: () => void
+  let finish!: () => void
+  const started = new Promise<void>((resolve) => {
+    begin = resolve
+  })
+  const released = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  const daemon = await startDaemon({
+    config,
+    runner: {
+      ...systemRunner(),
+      async marked() {
+        begin()
+        await released
+        return new Map()
+      },
+    },
+  })
+  try {
+    await started
+    const stopping = daemon.close()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await assert.rejects(startDaemon({ config }), AlreadyRunning)
+    finish()
+    await stopping
+    const successor = await startDaemon({ config })
+    await successor.close()
+  } finally {
+    finish()
+    await daemon.close()
+    rmSync(home, { recursive: true, force: true })
+  }
 })
