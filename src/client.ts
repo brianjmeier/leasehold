@@ -21,7 +21,14 @@ export type Client = {
   call<T>(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<T>
 }
 
-const once = <T>(socket: string, method: string, path: string, body: unknown, timeoutMs: number): Promise<T> =>
+export const once = <T>(
+  socket: string,
+  method: string,
+  path: string,
+  body: unknown,
+  timeoutMs: number,
+  token?: string,
+): Promise<T> =>
   new Promise((resolve, reject) => {
     const payload = body === undefined ? undefined : JSON.stringify(body)
     const req = request(
@@ -29,7 +36,10 @@ const once = <T>(socket: string, method: string, path: string, body: unknown, ti
         socketPath: socket,
         method,
         path,
-        headers: payload === undefined ? {} : { "content-type": "application/json" },
+        headers: {
+          ...(payload === undefined ? {} : { "content-type": "application/json" }),
+          ...(token ? { authorization: "Bearer " + token } : {}),
+        },
         timeout: timeoutMs,
       },
       (res) => {

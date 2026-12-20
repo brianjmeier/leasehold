@@ -11,6 +11,7 @@ import { hostname } from "node:os"
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 
+import { tendSocket } from "../../src/tend.ts"
 import { connect } from "../../src/client.ts"
 import { defaultConfigPath, loadConfig, type Config } from "../../src/config.ts"
 import { guardCommand, type LeaseEvent } from "../../src/engine.ts"
@@ -48,6 +49,8 @@ export default function leasehold(pi: ExtensionAPI) {
     const refused = loaded === null ? null : guardCommand(loaded, event.input.command)
     return refused === null ? undefined : { block: true, reason: refused.say }
   })
+
+  if (tendSocket(false)) return
 
   const follow = async (): Promise<void> => {
     let seq = 0

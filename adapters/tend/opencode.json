@@ -1,0 +1,7 @@
+{
+  "mcp": {
+    "servers": {
+      "leasehold": { "type": "local", "command": ["leasehold", "mcp", "--tend"], "disabled": false }
+    }
+  }
+}

@@ -11,7 +11,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "leasehold release --holder \"$(hostname):pid:$PPID\" >/dev/null 2>&1 || true"
+            "command": "LEASEHOLD_AUTOSTART=0 leasehold release --holder \"$(hostname):pid:$PPID\" >/dev/null 2>&1 || true"
           }
         ]
       }

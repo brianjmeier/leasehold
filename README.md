@@ -1,88 +1,126 @@
-# leasehold
+# Leasehold
 
-Lease a browser, database, or other long-running process to a coding agent. Leasehold
-returns connection details over MCP, limits how many instances run, and reclaims
-resources when agents exit or stop using them.
+Leasehold lets coding agents borrow a browser or database through MCP. It
+returns connection details, queues requests when a pool fills up, and cleans
+up resources when clients leave. **If you run Tend, its daemon can manage
+the same pools for all your MCP clients.**
 
-- **Per-agent or shared instances.** Each holder in a dedicated pool has its own
-  instance. In a shared pool, holders of the same variant use one instance until
-  the last holder releases it.
-- **Waiting and contention.** Full pools queue requests in order. A waiting request
-  can prompt the least recently active holder to give back an instance. Choose how
-  long to wait for an answer and whether to release or spare it.
-- **Connection details.** The lease tool waits up to 60 seconds by default. Set
-  `waitMs` to zero to return immediately. Poll with `lease_wait` or request a
-  workspace env file with values that are removed on release.
-- **Cleanup.** Configure activity probes, memory caps, and idle limits. Dedicated
-  pools can use `idlePolicy: "stop"` to retain data for the next `using` call.
-- **Optional command hooks.** Steer direct launches such as `chromium --headless`
-  or `supabase start` toward a configured pool.
+## Quick start
 
-## How it fits together
-
-```
-agent ──stdio── leasehold mcp ─┐
-agent ──stdio── leasehold mcp ─┼─unix socket── leasehold daemon ── pools ── processes / containers
-hook  ──────── leasehold guard │                (one per state directory,
-script ─────── leasehold lease ┘                 state on disk)
-```
-
-Each agent runs its own `leasehold mcp` over stdio. Clients with the same state directory share a daemon,
-which starts on demand. The daemon keeps its state in `~/.local/state/leasehold/state.json`.
-After a restart it checks process markers before adopting live groups or cleaning up interrupted launches.
-
-A lease's **holder** is the process that started the MCP server, which is the agent itself.
-So when the agent exits, its leases end. Set `LEASEHOLD_HOLDER` / `LEASEHOLD_HOLDER_PID`
-when a supervisor manages several agents. Give each agent its own holder ID.
-
-## Install
-
-Use Node 22.18 or later on macOS or Linux. The runtime uses only Node built-ins.
-For a standalone install from a checkout, put `~/.local/bin` on your PATH and run
+Install on macOS or Linux with Node 22.18 or newer. The runtime uses only
+Node built-ins. You can start it directly from a checkout.
 
 ```sh
 git clone https://github.com/brianjmeier/leasehold.git
 cd leasehold
-mkdir -p ~/.local/bin
-ln -s "$PWD/bin/leasehold" ~/.local/bin/leasehold
-leasehold pools          # starts the daemon; a chrome pool is built in
+./bin/leasehold --help
 ```
 
-Your pools go in `~/.config/leasehold/config.json` (or `$LEASEHOLD_CONFIG`). See
-[`leasehold.example.json`](leasehold.example.json) for Chrome, a dedicated Postgres per
-agent, and a shared Supabase service stack.
+Use the absolute path to `bin/leasehold` in your MCP client. To use the shorter
+commands below, link the executable into a directory on your PATH.
 
-### OpenCode
+```sh
+mkdir -p ~/.local/bin
+ln -s "$PWD/bin/leasehold" ~/.local/bin/leasehold
+```
 
-Merge [the OpenCode configuration](adapters/opencode/opencode.json) into your project
-configuration. Set the command to the absolute path of `bin/leasehold` if it is outside
-your PATH. Run `opencode mcp list` to check the connection.
+| Who manages the resources? | MCP server command | What starts? |
+| --- | --- | --- |
+| [Tend](https://github.com/brianjmeier/tend) | `leasehold mcp --tend` | A stdio bridge to the running Tend daemon |
+| Leasehold by itself | `leasehold mcp` | A stdio bridge and, on first use, a local daemon when Tend is absent |
 
-### Claude Code
+Choose `--tend` to require Tend. If the daemon is unavailable, the bridge exits
+with an error. It never starts a replacement. Plain `mcp` also detects Tend at
+its default location unless you select a separate Leasehold home, socket or
+configuration.
 
-- MCP server: [`adapters/claude-code/mcp.json`](adapters/claude-code/mcp.json) goes in `.mcp.json`
-  or `~/.claude.json`.
-- Guard and session end: [`adapters/claude-code/settings.json`](adapters/claude-code/settings.json)
-  goes in `settings.json`. Its PreToolUse hook denies a guarded command and gives the
-  steering text as the reason.
+## Share Tend's pools
 
-Claude Code doesn't show MCP log notifications to the model. So `lease` waits for ready
-(60 s by default, `waitMs` per call), and the agent finds out about a reclaimed lease from
-the next `held`, or when its connection fails.
+Start a [compatible Tend build](https://github.com/brianjmeier/tend/pull/152).
+Add this server to the project where you plan to use it.
 
-### pi
+```json
+{
+  "mcpServers": {
+    "leasehold": { "command": "leasehold", "args": ["mcp", "--tend"] }
+  }
+}
+```
 
-- MCP tools: add `"leasehold": { "command": "leasehold", "args": ["mcp"] }` to pi-mcp-adapter's servers.
-- Guard and notices: link [`adapters/pi/leasehold.ts`](adapters/pi/leasehold.ts) into
-  `~/.pi/agent/extensions/`. It blocks guarded bash commands, and it delivers lease events
-  (ready, reclaimed, asked to give one back) as follow-up messages.
+- **Claude Code** can use [this project configuration](adapters/tend/mcp.json) in `.mcp.json`.
+- **OpenCode** can merge [this server](adapters/tend/opencode.json) into its configuration. Run `opencode mcp list` to verify the connection.
+- **Pi** can use the same command and arguments in its MCP adapter.
+- **Codex** can register the bridge with `codex mcp add leasehold -- leasehold mcp --tend`.
 
-### Anything else
+For a custom Tend installation set `LEASEHOLD_TEND_SOCKET` to the absolute path
+of its `daemon.sock`. For Supabase, launch from the project root or set
+`LEASEHOLD_WORKSPACE` to the directory containing `supabase/config.toml`.
+Tend needs Docker and the Supabase CLI on its machine.
 
-- `leasehold lease chrome --env-file .env.local` waits, prints the connection values, and
-  exits 0 when ready, 3 when still queued or starting, and 1 when it failed.
-- `leasehold guard --command "…"` exits 2 with the reason on stderr.
-- `leasehold events --follow --holder ID` streams one holder's events.
+```text
+Tendy ──────────────────────────────────┐
+OpenCode ── leasehold mcp --tend ───────┼── Tend daemon ── browser pool
+Another client ── leasehold mcp --tend ─┘              └── Supabase pool
+```
+
+The same queue, running limits and port reservations apply to every client.
+An independent client gets a private holder for the lifetime of its MCP
+connection. Repeating a request reuses that holder's lease. Separate holders
+keep their own browser profiles and database logins, even in the same folder.
+
+A client launched with a valid Tendy credential uses that Tendy's existing
+permissions, worktree and live leases. Disconnecting this client leaves the
+Tendy's resources running. **Explicitly releasing a lease also releases it
+for the Tendy.** Never copy a Tendy token into project configuration.
+
+### Verify with a browser
+
+1. Ask your agent to call `lease` with `{"pool":"chrome","variant":"headless"}`.
+2. Connect Playwright using `chromium.connectOverCDP(CDP_URL)`. Ask again in
+   the same session and check that the CDP endpoint stays the same.
+3. Call `release` with the returned lease ID. Use `held` to check what remains.
+
+### Verify with Supabase
+
+Use a disposable project with a migration. Call `lease` with
+`{"pool":"supabase","variant":"db","waitMs":0}`. Then call `lease_wait`
+with the returned lease ID while the stack starts.
+
+| Variant | Services | Outputs |
+| --- | --- | --- |
+| `db` | PostgreSQL | `DATABASE_URL` |
+| `auth` | PostgreSQL, Auth and REST | Also `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` |
+| `full` | The auth stack plus Realtime | Same as `auth` |
+
+Run a query using the returned URL. Keep credentials out of logs and version
+control. **Release deletes the dedicated database and its data.** An independent
+MCP disconnect triggers cleanup. After a crash the session expires in 45 seconds.
+The bridge uses a dedicated local credential and needs no app credential.
+
+## Run without Tend
+
+Leasehold can also manage arbitrary long-running processes on its own. Chrome
+is built in. To select a separate installation even on a machine with Tend,
+set `LEASEHOLD_HOME` consistently in your shell and MCP client.
+
+```sh
+export LEASEHOLD_HOME="$HOME/.local/state/leasehold"
+leasehold pools
+leasehold lease chrome --env-file .env.local
+leasehold list
+```
+
+Use the [Claude Code](adapters/claude-code/mcp.json) or
+[OpenCode](adapters/opencode/opencode.json) configuration. Optional
+[Claude hooks](adapters/claude-code/settings.json) and the
+[Pi extension](adapters/pi/leasehold.ts) steer direct launches toward leases.
+The standalone daemon can post lease changes to clients that display notifications.
+
+Set pools in `~/.config/leasehold/config.json` or point `LEASEHOLD_CONFIG` to
+a file. [The example](leasehold.example.json) includes a dedicated PostgreSQL
+database and a shared Supabase service stack. In a shared pool, all holders
+of a variant connect to one instance until the last holder releases it.
+In a dedicated pool, each holder gets its own instance.
 
 ## MCP tools
 
@@ -96,7 +134,9 @@ the next `held`, or when its connection fails.
 | `release` | Give a lease back, or all of yours. |
 | `release_for`, `sweep`, `strays` | With `--admin`, release another holder’s lease. Unrestricted admins can also sweep and inspect possible strays. |
 
-The server's `instructions`, the tool descriptions and the `pool` enum are generated from the config.
+In Tend mode, use `held` and `lease_wait` to poll for changes. The bridge omits
+administrator tools, notifications and idle countdowns. The remaining
+configuration and HTTP reference describe the standalone daemon.
 
 These MCP server options can be given as flags or environment variables:
 
@@ -111,7 +151,7 @@ These MCP server options can be given as flags or environment variables:
 | `LEASEHOLD_NOTIFY=0` | on | Don't send lease events as MCP log notifications. |
 | `LEASEHOLD_INSTRUCTIONS` | generated | Replace the server instructions. |
 
-## Config
+## Standalone configuration
 
 ```jsonc
 {
@@ -191,8 +231,8 @@ bundler such as Bun. These imports have no process or filesystem side effects.
 - `leasehold/chrome` supplies Chrome defaults, browser paths and launch arguments.
 
 Tend uses this embedded API for browser and database leases. Its existing store,
-permissions and toolkit drivers remain in charge. Embedded capacity is local to
-the host. To share the same live instances with other MCP clients use the daemon.
+permissions and toolkit drivers remain in charge. The `--tend` bridge uses the
+local `/v1/leasehold` endpoint on Tend’s Unix socket.
 
 ## HTTP API (unix socket)
 
@@ -204,6 +244,15 @@ Every route speaks JSON.
 - `POST /holders/:holder/release`
 - `GET /events?since=&holder=&timeoutMs=` (long poll)
 - `POST /guard`, `POST /sweep`, `GET /strays`, `POST /shutdown`
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| The bridge cannot open a session | Start the matching Tend build under the same OS account and verify the socket path. Restart the MCP client after a daemon restart. |
+| A request stays queued | Check running and kept leases in Tend. Release a slot or wait for an idle one to be reclaimed. |
+| The database cannot start | Verify the workspace contains the Supabase configuration and Docker is running. Check the first failed migration. |
+| The MCP client shows no tools | Use the absolute executable path and check the Tendy role has the pool's lease and held tools. |
 
 ## Development
 

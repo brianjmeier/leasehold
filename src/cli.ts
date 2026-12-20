@@ -6,6 +6,7 @@ import { basename, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
 import { defaultConfigPath, defaultHome, loadConfig } from "./config.ts"
+import { tendClient, tendSocket } from "./tend.ts"
 import { connect } from "./client.ts"
 import { AlreadyRunning, startDaemon } from "./daemon.ts"
 import { guardCommand, type LeaseEvent, type LeaseView, type PoolView } from "./engine.ts"
@@ -13,6 +14,7 @@ import { defaultMcpOptions, serveMcp } from "./mcp.ts"
 
 const HELP = `leasehold: lease machine resources to agents, and take them back.
 
+  leasehold mcp --tend                 use the existing Tend daemon only (LEASEHOLD_TEND_SOCKET overrides its path)
   leasehold mcp [--pools a,b] [--holder ID] [--holder-pid N] [--wait-ms N] [--prefix P] [--admin]
                                        MCP server over stdio (one per agent; shares the daemon)
   leasehold daemon                     run the machine's daemon in the foreground
@@ -102,6 +104,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
       off: { type: "boolean" },
       follow: { type: "boolean" },
       admin: { type: "boolean" },
+      tend: { type: "boolean" },
       pool: { type: "string" },
       pools: { type: "string" },
       holder: { type: "string" },
@@ -112,7 +115,14 @@ const main = async (argv: readonly string[]): Promise<number> => {
       command: { type: "string" },
     },
   })
+  if (values.tend && command !== "mcp") throw new Error("--tend is an MCP option")
   const json = values.json === true
+  const socket = tendSocket(values.tend === true)
+  // The standalone management commands must not autostart a competing daemon.
+  if (socket && command && !["mcp", "help", "--help", "-h", "config", "guard", "stop"].includes(command))
+    throw new Error(
+      "Tend owns these pools. Use leasehold mcp --tend. Set LEASEHOLD_HOME for an independent installation.",
+    )
   const client = connect(command === "stop" ? { autostart: false } : {})
   const waitMs = values["wait-ms"] !== undefined ? Number(values["wait-ms"]) : 60_000
 
@@ -137,14 +147,30 @@ const main = async (argv: readonly string[]): Promise<number> => {
     case "mcp": {
       const defaults = defaultMcpOptions()
       const pid = values["holder-pid"] !== undefined ? Number(values["holder-pid"]) : defaults.holder.pid
-      await serveMcp(client, {
+      const options = {
         ...defaults,
         holder: { ...defaults.holder, ...(values.holder !== undefined ? { id: values.holder } : {}), pid },
         pools: values.pools !== undefined ? values.pools.split(",").map((one) => one.trim()) : defaults.pools,
         waitMs: values["wait-ms"] !== undefined ? waitMs : defaults.waitMs,
         prefix: values.prefix ?? defaults.prefix,
         admin: values.admin === true || defaults.admin,
-      })
+      }
+      if (!socket) await serveMcp(client, options)
+      else {
+        if (options.admin) throw new Error("Tend controls administration of its own pools.")
+        const proxy = await tendClient(socket, options.holder)
+        try {
+          await serveMcp(proxy, {
+            ...options,
+            notify: false,
+            instructions:
+              options.instructions ??
+              "Tend owns the resource pools. Call lease, use lease_wait if it is building or queued, and release when done. A Tendy and its attached clients share the same live lease. Releasing it affects that Tendy.",
+          })
+        } finally {
+          await proxy.close()
+        }
+      }
       return 0
     }
     case "lease": {
