@@ -1,0 +1,35 @@
+{
+  "name": "leasehold",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lease machine resources (browsers, databases, any long-running process) to coding agents, and take them back when the agent stops using them.",
+  "type": "module",
+  "bin": {
+    "leasehold": "./bin/leasehold"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.2.0",
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3"
+  },
+  "exports": {
+    "./policy": "./src/policy.ts",
+    "./managed": "./src/managed.ts",
+    "./chrome": "./src/chrome.ts",
+    "./client": "./src/client.ts",
+    "./config": "./src/config.ts",
+    "./engine": "./src/engine.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/brianjmeier/leasehold.git"
+  }
+}

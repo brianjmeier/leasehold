@@ -1,0 +1,419 @@
+import assert from "node:assert/strict"
+import { describe, test } from "node:test"
+
+import { parseConfig } from "../src/config.ts"
+import {
+  instancePrefix,
+  emptyState,
+  Engine,
+  guardCommand,
+  type Instance,
+  type Runner,
+  type Started,
+} from "../src/engine.ts"
+
+const MIN = 60_000
+
+type Fake = Runner & {
+  clock: number
+  dead: Set<number>
+  gone: Set<string>
+  busy: Set<number>
+  stopped: string[]
+  kills: number[][]
+  rss: Map<string, number>
+  activitySeen: string | null
+  marks: Map<string, number[]>
+  pending: Map<string, (started: Started) => void>
+  manual: boolean
+  dirs: string[]
+}
+
+const fake = (): Fake => {
+  let pgid = 1000
+  const runner: Fake = {
+    clock: 1_000_000,
+    dead: new Set(),
+    gone: new Set(),
+    busy: new Set(),
+    stopped: [],
+    kills: [],
+    rss: new Map(),
+    activitySeen: null,
+    marks: new Map(),
+    pending: new Map(),
+    manual: false,
+    dirs: [],
+    now: () => runner.clock,
+    bootId: () => "boot-1",
+    holderAlive: (pid) => !runner.dead.has(pid),
+    portFree: async (port) => !runner.busy.has(port),
+    freePort: async () => 40_000,
+    start: (instance: Instance) => {
+      pgid += 1
+      const mine = pgid
+      if (runner.manual) return new Promise((resolve) => runner.pending.set(instance.id, resolve))
+      return Promise.resolve({ kind: "started", pgid: mine, boot: "boot-1" })
+    },
+    stop: async (instance) => {
+      runner.stopped.push(instance.id)
+    },
+    alive: (instance) => !runner.gone.has(instance.id),
+    activity: async () => runner.activitySeen,
+    memoryMb: async (instance) => runner.rss.get(instance.id) ?? null,
+    marked: async () => runner.marks,
+    killGroups: (pgids) => {
+      runner.kills.push([...pgids])
+    },
+    shell: async () => ({ ok: true, out: "" }),
+    writeEnv: async () => null,
+    clearEnv: async () => undefined,
+    removeDir: async (path) => {
+      runner.dirs.push(path)
+    },
+    resolve: async (name) => (name === "chrome" ? "/bin/chrome" : null),
+  }
+  return runner
+}
+
+const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+
+const setup = (pools: Record<string, unknown>, top: Record<string, unknown> = {}) => {
+  const config = parseConfig({ builtins: false, sweepGraceMs: 0, ...top, pools }, "/tmp/lh")
+  const runner = fake()
+  const engine = new Engine(config, emptyState(), runner, () => undefined)
+  return { engine, runner, config }
+}
+
+const proc = (extra: Record<string, unknown> = {}) => ({
+  maxRunning: 1,
+  idleMs: 10 * MIN,
+  basePort: 5000,
+  variants: { one: { start: ["server", "{port}"], outputs: { URL: "http://127.0.0.1:{port}" } } },
+  ...extra,
+})
+
+const holder = (id: string, pid: number | null = null) => ({ id, pid, label: null })
+
+describe("asking", () => {
+  test("a lease starts, becomes ready with its outputs, and asking again returns it", async () => {
+    const { engine } = setup({ web: proc() })
+    const first = engine.ask({ pool: "web", holder: holder("a") })
+    assert.equal(first.state, "starting")
+    await settle()
+    const ready = engine.view(engine.lease(first.id))
+    assert.equal(ready.state, "ready")
+    assert.deepEqual(ready.outputs, { URL: "http://127.0.0.1:5000" })
+    assert.match(ready.message, /URL=http:\/\/127.0.0.1:5000/)
+    assert.equal(engine.ask({ pool: "web", holder: holder("a") }).id, first.id)
+  })
+
+  test("a full pool queues in order and admits when one is released", async () => {
+    const { engine } = setup({ web: proc() })
+    const a = engine.ask({ pool: "web", holder: holder("a") })
+    const b = engine.ask({ pool: "web", holder: holder("b") })
+    const c = engine.ask({ pool: "web", holder: holder("c") })
+    await settle()
+    assert.equal(engine.view(engine.lease(b.id)).position, 1)
+    assert.equal(engine.view(engine.lease(c.id)).position, 2)
+    engine.release(a.id)
+    await settle()
+    await settle()
+    assert.equal(engine.lease(b.id).state, "ready")
+    assert.equal(engine.lease(c.id).state, "queued")
+  })
+
+  test("an unknown pool or variant is refused with what exists", () => {
+    const { engine } = setup({ web: proc() })
+    assert.throws(() => engine.ask({ pool: "db", holder: holder("a") }), /pools here: web/)
+    assert.throws(() => engine.ask({ pool: "web", variant: "two", holder: holder("a") }), /it has one/)
+  })
+
+  test("a busy port moves the instance to the next free slot", async () => {
+    const { engine, runner } = setup({ web: proc({ maxRunning: 2 }) })
+    runner.busy.add(5000)
+    const a = engine.ask({ pool: "web", holder: holder("a") })
+    await settle()
+    assert.equal(engine.view(engine.lease(a.id)).port, 5001)
+  })
+
+  test("a placeholder nothing fills fails the lease and says which", async () => {
+    const { engine } = setup({ web: proc({ variants: { one: { start: ["{nowhere}"] } } }) })
+    const a = engine.ask({ pool: "web", holder: holder("a") })
+    await settle()
+    assert.equal(engine.lease(a.id).state, "failed")
+    assert.match(engine.lease(a.id).reason ?? "", /\{nowhere\}/)
+  })
+})
+
+describe("taking back", () => {
+  test("an idle lease is released and its instance stopped", async () => {
+    const { engine, runner } = setup({ web: proc() })
+    const a = engine.ask({ pool: "web", holder: holder("a") })
+    await settle()
+    runner.clock += 11 * MIN
+    await engine.tick()
+    await settle()
+    assert.equal(engine.lease(a.id).state, "released")
+    assert.match(engine.lease(a.id).reason ?? "", /unused for 11 min/)
+    assert.equal(runner.stopped.length, 1)
+  })
+
+  test("a kept lease is not reclaimed for idling", async () => {
+    const { engine, runner } = setup({ web: proc() })
+    const a = engine.ask({ pool: "web", holder: holder("a"), keep: true })
+    await settle()
+    runner.clock += 60 * MIN
+    await engine.tick()
+    assert.equal(engine.lease(a.id).state, "ready")
+  })
+
+  test("activity that changes counts as use; numbers above zero do too", async () => {
+    const { engine, runner } = setup({ web: proc({ variants: { one: { start: ["s"], activity: { command: "x" } } } }) })
+    const a = engine.ask({ pool: "web", holder: holder("a") })
+    await settle()
+    runner.activitySeen = "p1"
+    await engine.tick()
+    runner.clock += 6 * MIN
+    runner.activitySeen = "p1|p2"
+    await engine.tick()
+    runner.clock += 6 * MIN
+    await engine.tick()
+    assert.equal(engine.lease(a.id).state, "ready", "used 6 min ago")
+    runner.activitySeen = "3"
+    runner.clock += 9 * MIN
+    await engine.tick()
+    assert.equal(engine.lease(a.id).state, "ready", "a count above zero is use")
+    runner.activitySeen = "0"
+    runner.clock += 11 * MIN
+    await engine.tick()
+    assert.equal(engine.lease(a.id).state, "released")
+  })
+
+  test("a holder that exits loses its leases", async () => {
+    const { engine, runner } = setup({ web: proc() })
+    const a = engine.ask({ pool: "web", holder: holder("a", 4242) })
+    await settle()
+    runner.dead.add(4242)
+    await engine.tick()
+    assert.equal(engine.lease(a.id).state, "released")
+    assert.match(engine.lease(a.id).reason ?? "", /pid 4242/)
+  })
+
+  test("an instance over its memory cap is killed and its holders told", async () => {
+    const { engine, runner } = setup({ web: proc({ maxMemoryMb: 100 }) })
+    const a = engine.ask({ pool: "web", holder: holder("a") })
+    await settle()
+    runner.rss.set(engine.lease(a.id).instance as string, 300)
+    await engine.tick()
+    assert.equal(engine.lease(a.id).state, "failed")
+    assert.match(engine.lease(a.id).reason ?? "", /300 MB, over the web pool's 100 MB cap/)
+    assert.ok(engine.state.events.some((one) => one.kind === "killed" && one.lease === a.id))
+  })
+
+  test("an instance that exits on its own fails its lease", async () => {
+    const { engine, runner } = setup({ web: proc() })
+    const a = engine.ask({ pool: "web", holder: holder("a") })
+    await settle()
+    runner.gone.add(engine.lease(a.id).instance as string)
+    await engine.tick()
+    assert.equal(engine.lease(a.id).state, "failed")
+  })
+
+  test("a holder letting go while it starts leaves nothing running", async () => {
+    const { engine, runner } = setup({ web: proc() })
+    runner.manual = true
+    const a = engine.ask({ pool: "web", holder: holder("a") })
+    const instance = engine.lease(a.id).instance as string
+    await settle()
+    engine.release(a.id)
+    runner.pending.get(instance)?.({ kind: "started", pgid: 77, boot: "boot-1" })
+    await settle()
+    assert.deepEqual(runner.stopped, [instance])
+  })
+})
+
+describe("idle policy stop", () => {
+  test("an idle lease is stopped with its workdir kept, and using brings it back in the same workdir", async () => {
+    const { engine, runner } = setup({ db: proc({ idlePolicy: "stop" }) })
+    const a = engine.ask({ pool: "db", holder: holder("a") })
+    await settle()
+    const first = engine.state.instances[engine.lease(a.id).instance as string] as Instance
+    assert.equal(first.workdir, `/tmp/lh/leases/${a.id}`)
+    runner.clock += 11 * MIN
+    await engine.tick()
+    await settle()
+    assert.equal(engine.lease(a.id).state, "stopped")
+    assert.ok(!runner.dirs.includes(first.workdir), "the data stays")
+    assert.equal(engine.pools()[0]?.running, 0, "a stopped lease holds no room")
+    engine.using(a.id)
+    await settle()
+    const again = engine.state.instances[engine.lease(a.id).instance as string] as Instance
+    assert.equal(engine.lease(a.id).state, "ready")
+    assert.equal(again.workdir, first.workdir)
+    engine.release(a.id)
+    await settle()
+    assert.ok(runner.dirs.includes(first.workdir), "releasing removes the data")
+  })
+})
+
+describe("contention", () => {
+  test("a waiter makes the least recently used holder be asked, and no answer releases it", async () => {
+    const { engine, runner } = setup({
+      web: proc({ maxRunning: 2, idleMs: 120 * MIN, contention: { askAfterMs: 5 * MIN, answerWithinMs: 10 * MIN } }),
+    })
+    const a = engine.ask({ pool: "web", holder: holder("a") })
+    await settle()
+    runner.clock += MIN
+    const b = engine.ask({ pool: "web", holder: holder("b") })
+    await settle()
+    runner.clock += 6 * MIN
+    const c = engine.ask({ pool: "web", holder: holder("c") })
+    await engine.tick()
+    assert.equal(engine.lease(a.id).asked?.for, c.id)
+    assert.equal(engine.lease(b.id).asked, null)
+    assert.match(engine.view(engine.lease(a.id)).message, /Someone is waiting/)
+    runner.clock += 11 * MIN
+    await engine.tick()
+    await settle()
+    await settle()
+    assert.equal(engine.lease(a.id).state, "released")
+    assert.equal(engine.lease(c.id).state, "ready")
+  })
+
+  test("answering with using spares the holder and asks the next one", async () => {
+    const { engine, runner } = setup({
+      web: proc({
+        maxRunning: 2,
+        idleMs: 120 * MIN,
+        contention: { askAfterMs: 5 * MIN, answerWithinMs: 10 * MIN, spareMs: 30 * MIN },
+      }),
+    })
+    const a = engine.ask({ pool: "web", holder: holder("a") })
+    await settle()
+    runner.clock += MIN
+    const b = engine.ask({ pool: "web", holder: holder("b") })
+    await settle()
+    runner.clock += 6 * MIN
+    engine.ask({ pool: "web", holder: holder("c") })
+    await engine.tick()
+    engine.using(a.id)
+    assert.equal(engine.lease(a.id).asked, null)
+    await engine.tick()
+    assert.notEqual(engine.lease(b.id).asked, null)
+  })
+})
+
+describe("shared pools", () => {
+  test("leases of one variant share an instance, which stops once the last lets go", async () => {
+    const { engine, runner } = setup({ stack: proc({ mode: "shared", maxRunning: 1 }) })
+    const a = engine.ask({ pool: "stack", holder: holder("a") })
+    await settle()
+    const b = engine.ask({ pool: "stack", holder: holder("b") })
+    assert.equal(b.state, "ready")
+    assert.equal(engine.lease(a.id).instance, engine.lease(b.id).instance)
+    engine.release(a.id)
+    await settle()
+    assert.equal(runner.stopped.length, 0)
+    engine.release(b.id)
+    await settle()
+    assert.equal(runner.stopped.length, 1)
+  })
+})
+
+describe("recovery and sweeping", () => {
+  test("a restart requeues what was starting and fails what died while down", async () => {
+    const { engine, runner, config } = setup({ web: proc({ maxRunning: 2 }) })
+    const a = engine.ask({ pool: "web", holder: holder("a") })
+    await settle()
+    runner.manual = true
+    const b = engine.ask({ pool: "web", holder: holder("b") })
+    runner.gone.add(engine.lease(a.id).instance as string)
+    runner.manual = false
+    const again = new Engine(config, engine.state, runner, () => undefined)
+    again.recover()
+    await settle()
+    assert.equal(again.lease(a.id).state, "failed")
+    assert.equal(again.lease(b.id).state, "ready", "requeued and started afresh")
+  })
+
+  test("marked processes no instance owns are killed once their grace runs out", async () => {
+    const { engine, runner, config } = setup({ web: proc() }, { sweepGraceMs: MIN })
+    const a = engine.ask({ pool: "web", holder: holder("a") })
+    await settle()
+    runner.marks.set(engine.lease(a.id).instance as string, [11])
+    const orphan = instancePrefix(config.home, "web") + "-abcd1234"
+    runner.marks.set(orphan, [12])
+    runner.marks.set(instancePrefix("/another/home", "web") + "-abcd1234", [13])
+    assert.deepEqual(await engine.sweep(), [])
+    runner.clock += 2 * MIN
+    assert.deepEqual(await engine.sweep(), [orphan])
+    assert.deepEqual(runner.kills, [[12]])
+  })
+})
+
+describe("guard", () => {
+  const config = parseConfig({}, "/tmp/lh")
+  const refused = (command: string): boolean => guardCommand(config, command) !== null
+
+  test("direct browser launches are refused with the way to lease one", () => {
+    assert.ok(refused("google-chrome --headless=new --remote-debugging-port=9222"))
+    assert.ok(refused("/usr/bin/chromium --headless about:blank"))
+    assert.ok(refused("cd app && chromium-browser https://example.com"))
+    assert.ok(refused("npx playwright open https://example.com"))
+    assert.ok(refused("agent-browser open https://example.com"))
+    assert.match(guardCommand(config, "chromium --headless")?.say ?? "", /lease tool/)
+  })
+
+  test("reading, testing and leasing are left alone", () => {
+    assert.ok(!refused("ls ~/.cache/chrome"))
+    assert.ok(!refused("chromium --version"))
+    assert.ok(!refused("npx playwright test"))
+    assert.ok(!refused("grep -r chrome src/"))
+    assert.ok(!refused("agent-browser --cdp 19222 open https://example.com"))
+    assert.ok(refused("leasehold lease chrome && chromium --headless"))
+  })
+})
+
+test("concurrent launches do not reserve the same fallback port", async () => {
+  const { engine, runner } = setup({ web: proc({ maxRunning: 2 }) })
+  runner.busy.add(5000)
+  engine.ask({ pool: "web", holder: holder("a") })
+  engine.ask({ pool: "web", holder: holder("b") })
+  await settle()
+  assert.deepEqual(
+    engine
+      .list()
+      .map((view) => view.port)
+      .sort(),
+    [5001, 5002],
+  )
+})
+
+test("resuming during teardown never deletes an active workdir", async () => {
+  const { engine, runner } = setup({ db: proc({ maxRunning: 2, idlePolicy: "stop" }) })
+  const a = engine.ask({ pool: "db", holder: holder("a") })
+  await settle()
+  let finish!: () => void
+  runner.stop = () =>
+    new Promise((resolve) => {
+      finish = resolve
+    })
+  runner.clock += 11 * MIN
+  await engine.tick()
+  assert.equal(engine.using(a.id).state, "queued")
+  finish()
+  await settle()
+  assert.equal(engine.lease(a.id).state, "ready")
+  assert.deepEqual(runner.dirs, [])
+})
+
+test("a lease cannot report ready if its env file failed", async () => {
+  const { engine, runner } = setup({ db: proc() })
+  runner.writeEnv = async () => "permission denied"
+  const a = engine.ask({ pool: "db", holder: holder("a"), envFile: "/tmp/.env" })
+  await settle()
+  assert.equal(engine.lease(a.id).state, "failed")
+  assert.match(engine.lease(a.id).reason!, /permission denied/)
+  assert.equal(runner.stopped.length, 1)
+})

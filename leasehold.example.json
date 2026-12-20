@@ -1,0 +1,74 @@
+{
+  "tickMs": 5000,
+  "sweepEveryMs": 60000,
+  "sweepGraceMs": 120000,
+  "pools": {
+    "chrome": {
+      "maxRunning": 6,
+      "maxMemoryMb": 3072,
+      "idleMs": 900000,
+      "basePort": 19222,
+      "variants": {
+        "headless": {
+          "start": ["{chrome}", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port={port}", "--user-data-dir={workdir}/profile", "--no-first-run", "--no-default-browser-check", "--disable-dev-shm-usage", "--leasehold-lease={instance}", "--headless=new", "about:blank"],
+          "ready": { "http": "http://127.0.0.1:{port}/json/version" },
+          "activity": { "cdp": "http://127.0.0.1:{port}" },
+          "outputs": { "CDP_URL": "http://127.0.0.1:{port}" },
+          "readyMessage": "Chrome is ready at {CDP_URL}: chromium.connectOverCDP(\"{CDP_URL}\"). Release lease {lease} when done."
+        }
+      },
+      "guard": {
+        "patterns": ["(^|[\\s;&|/'\"])(google-chrome(-stable)?|chromium(-browser)?|chrome)['\"]?\\s+(?!--?(version|help)\\b)(--?[a-z]|https?:|about:|file:)"],
+        "say": "Do not launch Chrome yourself: lease one from the {pool} pool and connect over CDP."
+      },
+      "strays": "(chrome|chromium)[^ ]*\\s.*--remote-debugging-port"
+    },
+
+    "postgres": {
+      "description": "A Postgres of your own, kept across idle periods. Migrate and seed it yourself; nobody else touches it.",
+      "mode": "dedicated",
+      "idlePolicy": "stop",
+      "idleMs": 7200000,
+      "maxRunning": 6,
+      "basePort": 54400,
+      "contention": { "askAfterMs": 1800000, "answerWithinMs": 600000, "unanswered": "release" },
+      "variants": {
+        "db": {
+          "start": ["docker", "run", "--rm", "--name", "{instance}", "--label", "leasehold.instance={instance}", "-p", "127.0.0.1:{port}:5432", "-e", "POSTGRES_PASSWORD=postgres", "-v", "{workdir}/data:/var/lib/postgresql/data", "postgres:17"],
+          "ready": { "command": "pg_isready -h 127.0.0.1 -p {port} -U postgres" },
+          "readyTimeoutMs": 90000,
+          "stop": "docker rm -f {instance} >/dev/null 2>&1 || true",
+          "activity": { "command": "docker exec {instance} psql -U postgres -tAc \"select count(*) from pg_stat_activity where backend_type = 'client backend' and pid <> pg_backend_pid()\"" },
+          "outputs": { "DATABASE_URL": "postgres://postgres:postgres@127.0.0.1:{port}/postgres" }
+        }
+      },
+      "sweep": {
+        "list": "docker ps -a --filter label=leasehold.instance --format '{{.Label \"leasehold.instance\"}}'",
+        "remove": "docker rm -f {instance}"
+      },
+      "guard": {
+        "patterns": ["(^|[\\s;&|])supabase\\s+(start|stop|db\\s+reset)\\b", "(^|[\\s;&|])(bun|npm|pnpm)\\s+run\\s+db(:|\\s)", "docker(\\s+compose)?\\s+(run|up)\\b.*\\bpostgres"],
+        "say": "Do not start or reset a database stack yourself: lease your own from the {pool} pool (it gives you DATABASE_URL, and envFile writes it for you)."
+      }
+    },
+
+    "supabase-services": {
+      "description": "The Supabase services nobody needs their own copy of (studio, storage, edge runtime...), shared by everyone and stopped when the last holder lets go.",
+      "mode": "shared",
+      "maxRunning": 1,
+      "lingerMs": 600000,
+      "idleMs": 7200000,
+      "basePort": 55400,
+      "contention": false,
+      "variants": {
+        "stack": {
+          "start": ["sh", "-c", "cd \"{home}/code/app\" && supabase start -x gotrue,realtime,postgres-meta && exec sleep infinity"],
+          "ready": { "command": "cd \"{home}/code/app\" && supabase status >/dev/null" },
+          "readyTimeoutMs": 300000,
+          "stop": "cd \"{home}/code/app\" && supabase stop",
+          "outputs": { "SUPABASE_URL": "http://127.0.0.1:54321" }
+        }
+      }
+    }
+  }
+}
