@@ -1,0 +1,157 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 650 555" fill="none" stroke="#11172a" stroke-width="3.1" stroke-linejoin="round" stroke-linecap="round">
+  <title>Leasehold resource manager</title>
+  <desc>A smiling pixel robot on a blue computer screen above two hardware slots for Chrome and Supabase.</desc>
+  <defs>
+    <pattern id="dots" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(-24)">
+      <circle cx="1.4" cy="1.4" r=".95" fill="#0e1533" stroke="none"/>
+    </pattern>
+    <pattern id="lines" width="5" height="5" patternUnits="userSpaceOnUse">
+      <path d="M0 2h5" stroke-width="1.5" stroke="#020d80"/>
+    </pattern>
+    <pattern id="stipple" width="3.5" height="3.5" patternUnits="userSpaceOnUse" patternTransform="rotate(29)">
+      <circle cx="1.7" cy="1.7" r="1.2" fill="#293260" stroke="none"/>
+    </pattern>
+    <linearGradient id="shell" x1="0" y1="0" x2=".18" y2="1">
+      <stop stop-color="#fffef9"/><stop offset="1" stop-color="#f0efe6"/>
+    </linearGradient>
+    <linearGradient id="crt" x1="0" x2=".1" y1="0" y2="1">
+      <stop stop-color="#183bc6"/><stop offset=".36" stop-color="#204dff"/><stop offset="1" stop-color="#3664fe"/>
+    </linearGradient>
+    <linearGradient id="side" x1="0" y1="0" x2="1" y2=".2">
+      <stop stop-color="#e1e2e1"/><stop offset="1" stop-color="#b2b6c7"/>
+    </linearGradient>
+    <g id="spark" fill="#204dff" stroke="none"><path d="M0-20C3-4 4-3 17 0 4 3 3 4 0 20-3 4-4 3-17 0-4-3-3-4 0-20"/></g>
+    <g id="screw">
+      <circle r="4.7" fill="#e4e4df" stroke-width="1.6"/>
+      <path d="m-2 2 4-4" stroke-width="1.7"/>
+    </g>
+    <g id="vent">
+      <rect width="5" height="68" rx="2.5" fill="#12182b" stroke-width="1"/>
+      <path d="M6.8 4v60" stroke="#f9f7ee" stroke-width="2"/>
+    </g>
+    <g id="three"><use xlink:href="#vent"/><use xlink:href="#vent" x="11"/><use xlink:href="#vent" x="22"/></g>
+    <g id="socket">
+      <rect width="57" height="34" rx="4" fill="#d5d4cf" stroke-width="2.3"/>
+      <rect x="8" y="5" width="41" height="24" rx="2" fill="#1e2440" stroke-width="2.3"/>
+      <path d="M14 11h21v12H14z" fill="#f8f8ee" stroke-width="1.7"/>
+    </g>
+    <g id="drive">
+      <rect width="302" height="50" rx="6.5" fill="#bfc1c8" stroke-width="2.4"/>
+      <rect width="301" y=".3" height="44.2" rx="5.5" fill="#fffef8" stroke-width="2.3"/>
+      <rect x="13.5" y="11" width="62" height="22" rx="3" fill="#141a30" stroke-width="1.6"/>
+      <path d="M18 28h53" stroke="#83899c" stroke-width="2"/>
+      <circle cx="227" cy="22" r="5.5" stroke-width="2.1" fill="#305bff"/>
+      <circle cx="225.6" cy="20.6" r="1.6" fill="white" stroke="none"/>
+      <rect x="246" y="11.5" width="39" height="21" rx="4" fill="#9398a9" stroke-width="2.1"/>
+      <rect x="245" y="10" width="38" height="18" rx="3" fill="#edede9" stroke-width="1.9"/>
+      <path d="M259 21.7h10.5l-5.25-6.5z" fill="#12182b" stroke="none"/>
+    </g>
+    <path id="cable" d="M540 352c66 29 84-20 89-60 6-41-13-85-32-69-31 27 34 116 34 159 0 82-99 75-155 108-38 22-7 57 72 46"/>
+    <path id="case" d="M92 68 206 16q12-6 29-4.4l301 32.2q23 2 23 25v332q0 18-15 25l-124 56L93 447Z"/>
+    <path id="tube" d="M67 38Q174 33 283 38Q311 40 314 67Q320 122 314 178Q311 201 285 204Q177 210 67 204Q42 202 39 177Q33 121 39 65Q42 40 67 38Z"/>
+    <g id="pixelStar" fill="#fffffc" stroke="none">
+      <path d="M-2-11h4v6h3v3h6v4H5v3H2v6h-4V5h-3V2h-6v-4h6v-3h3z"/>
+    </g>
+    <style>
+      @media (prefers-reduced-motion: no-preference) {
+        .eyes { transform-origin: 177px 124px; animation: blink 5.5s infinite; }
+        .twinkle { animation: twinkle 3.5s ease-in-out infinite alternate; }
+        .twinkle:nth-of-type(even) { animation-delay: -2s; }
+        @keyframes blink { 0%, 76%, 81%, 100% {transform:scaleY(1)} 78%, 79% {transform:scaleY(.12)} }
+        @keyframes twinkle { 33%, 100% {opacity:1} 66% {opacity:.3} }
+      }
+    </style>
+  </defs>
+
+  <!-- Screen-printed floor shadow and a loop of patch cable. -->
+  <path d="m42 455 385 54 185-78-408-48Z" fill="url(#dots)" stroke="none" opacity=".6"/>
+  <path d="m78 450 328 44 145-68-369-14Z" fill="#161c30" stroke="none"/>
+  <!-- Injection-moulded housing, seams and feet. -->
+  <path d="m93 421 307 36 145-60v31q0 6-7 9l-128 57q-7 3-17 2L98 464q-6-1-6-9z" fill="#535971"/>
+  <path d="M107 431 402 466v29l-291-31q-6 0-6-8z" fill="#bcc0ca" stroke-width="2.5"/>
+  <use xlink:href="#case" fill="url(#side)"/>
+  <use xlink:href="#case" fill="url(#dots)" opacity=".45"/>
+  <path d="M92 68 206 16q12-6 29-4.4l301 32.2q8 1 13 5L422 108l-68 7Z" fill="#fffef8" stroke-width="2.5"/>
+  <path d="M123 56q8-2 15-1l304 32q20 2 20 23v329q0 20-13 29" stroke-width="2.5"/>
+  <path d="M182 28q8-2 17-1l300 32q21 2 21 23v333q0 18-14 27" stroke-width="2"/>
+  <g transform="matrix(1 -.45 0 1 470 122)">
+    <g transform="translate(-.5 0) scale(.87 1)"><use xlink:href="#three"/><use xlink:href="#three" x="33"/><use xlink:href="#three" x="66"/></g>
+    <use xlink:href="#screw" x="72" y="-19"/>
+    <use xlink:href="#screw" x="72" y="289"/>
+    <use xlink:href="#socket" x="19" y="196"/>
+    <use xlink:href="#socket" x="19" y="243"/>
+    <path d="M23 185h18m4 0h5" stroke-width="2"/>
+  </g>
+  <use xlink:href="#cable" stroke="#101731" stroke-width="17"/>
+  <use xlink:href="#cable" stroke="#2754fa" stroke-width="11"/>
+  <use xlink:href="#cable" transform="translate(-1 -2.7)" stroke="#96baff" stroke-width="2.7"/>
+  <g transform="translate(546 536) rotate(-10)">
+    <path d="M4-12h35V9H4Z" fill="#9297ac" stroke-width="2.8"/>
+    <path d="M6-12h34l4-5H10Z" fill="white" stroke-width="2"/>
+    <path d="M40-12 44-17V3l-4 6Z" fill="#34406b" stroke-width="2"/>
+    <path d="M32-6h-5v3h5zm0 8h-5v3h5z" fill="#0c1430" stroke="none"/>
+    <path d="M-4-8h-7v16h9l9 5h13V-13H5Z" fill="#2451fc" stroke-width="2.8"/>
+    <path d="M-4-8 5-13h15l4-4H10L1-11h-9l-3 3Z" fill="#96baff" stroke-width="2"/>
+    <path d="m20-13 4-4V9l-4 4Z" fill="#1432a8" stroke-width="2"/>
+    <path d="M-5 6V-6M0-7V7M5-9V9" stroke-width="1.8"/>
+  </g>
+
+  <path d="M495 347v-17l24-10 32 14v25l-21 9-33-14Z" fill="#1634b5" stroke-width="2.7"/>
+  <path d="m495 330 24-10 32 14-21 10Z" fill="#86acff" stroke-width="2.7"/>
+  <path d="M530 344v24m-7-3v-17m-5 15v-17m-5 15v-17" stroke-width="2"/>
+  <use xlink:href="#spark" transform="translate(591 107)"/>
+  <use xlink:href="#spark" transform="translate(619 133) scale(.54)"/>
+  <use xlink:href="#spark" transform="translate(34 238) scale(.62)"/>
+
+  <!-- Faceplate. -->
+  <g transform="matrix(1 .107 0 1 78 65)">
+    <rect width="356" height="380" rx="24" fill="#d0d2d8" stroke-width="3.6"/>
+    <rect x="1" y=".3" width="350" height="372" rx="23" fill="url(#shell)" stroke-width="2.6"/>
+    <path d="M13 239h326M13 243h326" stroke-width="1.7" stroke="#828798"/>
+    <use xlink:href="#screw" x="14" y="15"/>
+    <use xlink:href="#screw" x="336" y="15"/>
+    <use xlink:href="#screw" x="14" y="357"/>
+    <use xlink:href="#screw" x="336" y="357"/>
+
+    <!-- Deep bevel around a curved phosphor display. -->
+    <rect x="24" y="23" width="304" height="196" rx="29" fill="#8d95a9" stroke-width="2.9"/>
+    <rect x="25" y="25" width="302" height="193" rx="28" fill="url(#stipple)" stroke="none" opacity=".75"/>
+    <path d="M32 210q7 9 21 9h246q13 0 21-10l-21-25H62Z" fill="#fffefa" stroke-width="1.8"/>
+    <path d="M320 209q8-7 8-19V52q0-11-8-20l-24 29 5 122Z" fill="#f4f4ee" stroke-width="1.8"/>
+    <path d="M32 210q-8-8-8-20V52q0-12 8-20l23 26 4 131Z" fill="#bcc0ca" stroke-width="1.8"/>
+    <use xlink:href="#tube" fill="url(#crt)" stroke-width="5"/>
+    <use xlink:href="#tube" fill="url(#lines)" stroke-width="4" opacity=".3"/>
+    <path d="M50 118Q49 69 56 59c7-9 35-10 66-10" stroke="#c9e0ff" stroke-width="4" opacity=".53"/>
+    <path d="M298 168q0 18-14 20" stroke="#c9e0ff" stroke-width="3" opacity=".45"/>
+
+    <!-- Pixel bot and stars. -->
+    <g fill="#fffef7" stroke="none">
+      <path d="M166 62h20v16h-7v12h36v7h8v8h7v42h-7v8h-8v7h-78v-7h-8v-8h-7v-42h7v-8h8v-7h36V78h-7Z"/>
+      <path d="M110 113h7v26h-7zM235 113h7v26h-7zM141 168h16v8h-16zm54 0h16v8h-16z"/>
+      <path class="eyes" fill="#214aed" d="M141 110h13v19h-13zm57 0h13v19h-13z"/>
+      <path fill="#214aed" d="M157 135h7v6h24v-6h7v7h-6v6h-26v-6h-6z"/>
+      <path fill="#809cff" d="M136 135h13v6h-13zm67 0h13v6h-13z"/>
+    </g>
+    <use xlink:href="#pixelStar" class="twinkle" x="86" y="98"/>
+    <use xlink:href="#pixelStar" class="twinkle" x="271" y="148"/>
+    <use xlink:href="#pixelStar" transform="translate(245 73) scale(.65)"/>
+    <use xlink:href="#pixelStar" transform="translate(100 163) scale(.65)"/>
+    <path d="M72 149h5m181-41h5m-148-36h5m115 105h5" stroke="#fffefa" stroke-width="4.5" stroke-linecap="butt"/>
+
+    <!-- Each slot has its own status lamp and eject button. -->
+    <use xlink:href="#drive" x="24" y="254"/>
+    <use xlink:href="#drive" x="24" y="311"/>
+    <g fill="#13182c" stroke="none" font-family="Courier New, monospace" font-size="17" letter-spacing="1" font-weight="bold">
+      <text x="143" y="282">CHROME</text>
+      <text x="143" y="339">SUPABASE</text>
+    </g>
+    <g transform="translate(121 276)" stroke-width="2.1">
+      <circle r="11"/><circle r="4.4"/>
+      <path d="M0-4.4h10M-3.8 2.2l-5-8.6M3.8 2.2l-5 8.6"/>
+    </g>
+    <g transform="translate(121 333)" stroke-width="2.1">
+      <ellipse cy="-7" rx="9" ry="4"/>
+      <path d="M-9-7V7c0 5.6 18 5.6 18 0V-7M-9 0c0 5.6 18 5.6 18 0"/>
+    </g>
+  </g>
+</svg>

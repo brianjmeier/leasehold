@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Leasehold — Shared resource pools for coding agents</title>
+    <meta name="description" content="Give coding agents local browsers and databases through MCP. Leasehold queues requests, reuses leases and cleans up when agents leave.">
+    <link rel="canonical" href="https://leasehold.brianmeier.dev/">
+    <link rel="icon" href="mark.svg" type="image/svg+xml">
+    <meta name="theme-color" content="#f9f9f4">
+    <meta property="og:title" content="Leasehold — One machine. Many agents.">
+    <meta property="og:description" content="Shared resource pools for coding agents. Borrow browsers and databases over MCP.">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://leasehold.brianmeier.dev/">
+    <meta property="og:image" content="https://leasehold.brianmeier.dev/share.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Leasehold’s blue computer mascot beside the words One machine. Many agents.">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="preload" as="font" href="fonts/geist.woff2" type="font/woff2" crossorigin>
+    <link rel="preload" as="font" href="fonts/geist-mono.woff2" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="site.css">
+    <script type="module" src="site.js"></script>
+  </head>
+  <body id="top">
+    <a class="skip" href="#main">Skip to content</a>
+    <svg xmlns="http://www.w3.org/2000/svg" class="icons" aria-hidden="true">
+      <defs>
+        <symbol id="external" viewBox="0 0 24 24">
+          <path d="M5 19 19 5M6 5h13v13"/>
+        </symbol>
+        <symbol id="down" viewBox="0 0 24 24">
+          <path d="M12 3v17m-7-7 7 7 7-7"/>
+        </symbol>
+        <symbol id="play" viewBox="0 0 24 24">
+          <path d="M6 4v16l14-8Z"/>
+        </symbol>
+        <symbol id="reset-icon" viewBox="0 0 24 24">
+          <path d="M3.5 4v6h6M4 10a8.5 8.5 0 1 1 .7 6"/>
+        </symbol>
+        <symbol id="copy" viewBox="0 0 24 24">
+          <rect x="8" y="8" width="13" height="13" rx="2"/>
+          <path d="M16 4V3H3v13h1"/>
+        </symbol>
+        <symbol id="check" viewBox="0 0 24 24">
+          <path d="m4 12 5 5L20 6"/>
+        </symbol>
+        <symbol id="chrome" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/>
+          <path d="M12 8h9M8.54 14 4 6M15.46 14l-4.5 8"/>
+        </symbol>
+        <symbol id="github" viewBox="0 0 24 24">
+          <path fill="currentColor" stroke="none" d="M12 .6A11.7 11.7 0 0 0 8.3 23.4c.58.1.8-.25.8-.56v-2.16c-3.26.7-3.95-1.57-3.95-1.57-.53-1.37-1.3-1.73-1.3-1.73-1.07-.72.07-.71.07-.71 1.18.08 1.8 1.2 1.8 1.2 1.04 1.8 2.74 1.28 3.41.97.1-.76.42-1.27.75-1.57-2.61-.29-5.34-1.3-5.34-5.8 0-1.28.45-2.32 1.2-3.15-.12-.29-.51-1.48.12-3.09 0 0 .99-.32 3.22 1.2a11.26 11.26 0 0 1 5.86 0c2.24-1.52 3.23-1.2 3.23-1.2.63 1.61.24 2.8.11 3.09a4.54 4.54 0 0 1 1.2 3.15c0 4.52-2.74 5.5-5.35 5.8.42.36.8 1.07.8 2.16v3.41c0 .32.2.67.81.56A11.7 11.7 0 0 0 12 .6Z"/>
+        </symbol>
+      </defs>
+    </svg>
+
+    <header class="wrap header">
+      <a href="#top" class="logo"><img src="mark.svg" width="32" height="34" alt="">Leasehold</a>
+      <nav aria-label="Main navigation">
+        <a href="#demo">How it works</a>
+        <a href="#quickstart">Quickstart</a>
+        <a href="#tools">MCP tools</a>
+      </nav>
+      <a class="github" href="https://github.com/brianjmeier/leasehold">
+        <svg class="icon" aria-hidden="true"><use href="#github"/></svg>
+        GitHub
+        <svg class="icon small" aria-hidden="true"><use href="#external"/></svg>
+      </a>
+    </header>
+
+    <main id="main">
+      <section class="wrap hero" aria-labelledby="headline">
+        <div class="intro">
+          <p class="eyebrow">MCP resource manager</p>
+          <h1 id="headline">One machine.<br><span>Many agents.</span></h1>
+          <p class="lead">Leasehold lets coding agents borrow browsers and databases through MCP. It queues requests and reclaims idle resources.</p>
+          <div class="actions">
+            <a class="button primary" href="#quickstart">Get started <svg class="icon" aria-hidden="true"><use href="#down"/></svg></a>
+            <a class="button" href="#demo"><svg class="icon" aria-hidden="true"><use href="#play"/></svg>Try demo</a>
+          </div>
+        </div>
+        <div class="illustration">
+          <img src="machine.svg" width="650" height="555" fetchpriority="high" alt="A pixel robot smiling from a computer with slots for Chrome and Supabase.">
+        </div>
+      </section>
+      <div class="wrap clients">
+        <p>Works with</p>
+        <ul>
+          <li>
+            <svg aria-hidden="true" viewBox="0 0 30 30" stroke="currentColor" stroke-width="3.1">
+              <path d="m1 11 27 8M1 18l28-6M5 25 25 5M12 29 18 1M20 29 10 1M27 23 3 7"/>
+            </svg>
+            Claude Code
+          </li>
+          <li>
+            <svg aria-hidden="true" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round">
+              <path d="M5 24a7 7 0 0 1 0-13A10.5 10.5 0 0 1 25 11a7 7 0 0 1-1 13Z"/>
+              <path d="m9 12 4.5 4-4.5 4m6 0h6"/>
+            </svg>
+            Codex
+          </li>
+          <li>
+            <svg aria-hidden="true" viewBox="0 0 30 30" fill="currentColor">
+              <path fill-rule="evenodd" d="M3 2h24v26H3Zm5 5v16h14V7Z"/><path opacity=".42" d="M8 12h14v11H8Z"/>
+            </svg>
+            OpenCode
+          </li>
+          <li>
+            <svg aria-hidden="true" viewBox="0 0 30 30" fill="currentColor">
+              <path d="M4 4h22v17h-5V9h-4v17h-5V9H9v17H4Z"/>
+            </svg>
+            Pi
+          </li>
+        </ul>
+        <span>+ other MCP clients</span>
+      </div>
+
+      <section class="wrap split demo" id="demo" aria-labelledby="demo-title">
+        <div>
+          <p class="eyebrow">How it works</p>
+          <h2 id="demo-title">Three agents.<br>Two browsers.</h2>
+          <p>When an agent requests the same browser twice, Leasehold reuses its lease. When the pool fills up, the next agent waits for a free slot.</p>
+          <p>Release a browser in the simulation. The next agent gets a fresh profile, keeping each session private.</p>
+        </div>
+        <div class="simulator">
+          <div class="sim-head">
+            <h3><svg class="icon" aria-hidden="true"><use href="#chrome"/></svg>Chrome pool</h3>
+            <span class="capacity"><span id="usage">2 / 2</span> in use</span>
+          </div>
+          <div class="sim-table" role="group" aria-label="Simulated Chrome leases" id="simulation">
+            <noscript>Enable JavaScript to try the simulation.</noscript>
+          </div>
+          <div class="sim-foot">
+            <p aria-live="polite" id="result">Two slots in use. One agent waiting.</p>
+            <button type="button" id="reset"><svg class="icon" aria-hidden="true"><use href="#reset-icon"/></svg>Reset</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="quickstart" id="quickstart" aria-labelledby="quick-title">
+        <div class="wrap">
+          <p class="eyebrow">Quickstart</p>
+          <h2 id="quick-title">Connect your agent.</h2>
+          <div class="split step">
+            <div>
+              <h3><span>01</span> Install Leasehold</h3>
+              <p>Use Node.js 22.18 or later on macOS or Linux. Run directly from the checkout. Make sure <code>~/.local/bin</code> is on your client’s <code>PATH</code> or use the absolute path to <code>bin/leasehold</code>.</p>
+            </div>
+            <div class="snippet">
+              <div class="snippet-head">Terminal
+                <button type="button" data-copy="install"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg>Copy</button>
+              </div>
+              <pre tabindex="0" aria-label="Installation commands"><code id="install">git clone https://github.com/brianjmeier/leasehold.git
+cd leasehold
+mkdir -p ~/.local/bin
+ln -s "$PWD/bin/leasehold" ~/.local/bin/leasehold</code></pre>
+            </div>
+          </div>
+          <div class="split step">
+            <div>
+              <h3><span>02</span> Connect a client</h3>
+              <div class="chooser" role="group" aria-label="Resource manager">
+                <button type="button" data-host="local" aria-pressed="true">Automatic</button>
+                <button type="button" data-host="tend" aria-pressed="false">Require Tend</button>
+              </div>
+              <p id="local-help">Leasehold detects Tend at its usual location. Otherwise it starts its own local daemon on demand. Chrome is built in. Add other services with a <a href="https://github.com/brianjmeier/leasehold/blob/main/leasehold.example.json">pool configuration</a>.</p>
+              <p id="tend-help" hidden>Start a compatible build from <a href="https://github.com/brianjmeier/tend/pull/152">Tend’s draft PR #152</a>. The bridge shares Tend’s Chrome and Supabase pools. It exits if Tend is unavailable. Independent sessions get private leases.</p>
+              <p><span id="client-help">Merge this configuration into your client, then restart it.</span> <a href="https://github.com/brianjmeier/leasehold/tree/main/adapters">Browse adapters</a></p>
+            </div>
+            <div class="snippet">
+              <div class="snippet-head">
+                <label for="client" class="sr-only">MCP client</label>
+                <select id="client">
+                  <option value="claude">Claude Code</option>
+                  <option value="codex">Codex</option>
+                  <option value="opencode">OpenCode</option>
+                </select>
+                <button type="button" data-copy="config"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg>Copy</button>
+              </div>
+              <div id="file">.mcp.json</div>
+              <pre tabindex="0" aria-label="MCP client configuration"><code id="config">{
+  "mcpServers": {
+    "leasehold": {
+      "command": "leasehold",
+      "args": ["mcp"]
+    }
+  }
+}</code></pre>
+            </div>
+          </div>
+          <div class="split step">
+            <div>
+              <h3><span>03</span> Test a lease</h3>
+              <p>With Chrome or Chromium installed, send this prompt to your agent. It can check the lease ID and release the browser when it’s done.</p>
+            </div>
+            <div class="snippet">
+              <div class="snippet-head">Agent prompt
+                <button type="button" data-copy="prompt"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg>Copy</button>
+              </div>
+              <pre><code id="prompt">Use Leasehold to lease a headless Chrome browser. Request the same browser twice and check that the lease IDs match. Then release it and call held to verify it’s gone.</code></pre>
+            </div>
+          </div>
+          <p id="copy-message" class="sr-only" role="status"></p>
+        </div>
+      </section>
+
+      <section class="wrap split tools" id="tools" aria-labelledby="tools-title">
+        <div>
+          <p class="eyebrow">MCP tools</p>
+          <h2 id="tools-title">Six core tools.</h2>
+          <p>Inspect a lease or change how long to hold it. Open a tool to see example arguments.</p>
+          <p>Use disposable data for testing. Releasing a dedicated Tend database deletes its contents.</p>
+          <a class="docs" href="https://github.com/brianjmeier/leasehold#readme">Read the documentation <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
+        </div>
+        <div class="tool-list">
+          <details>
+            <summary><code>lease</code> Request a resource</summary>
+            <p>Ask for a pool and variant. Once ready, the lease includes connection details.</p>
+            <code>{ "pool": "chrome", "variant": "headless" }</code>
+          </details>
+          <details>
+            <summary><code>lease_wait</code> Wait until ready</summary>
+            <p>Pass the ID returned by <code>lease</code> to wait for provisioning or a free slot.</p>
+            <code>{ "lease": "l-a1b2c3d4", "waitMs": 30000 }</code>
+          </details>
+          <details>
+            <summary><code>held</code> List current leases</summary>
+            <p>Inspect the state and connection values for each lease you hold. Keep these values private.</p>
+            <code>{}</code>
+          </details>
+          <details>
+            <summary><code>using</code> Signal activity</summary>
+            <p>Confirm a lease is in use, answer a request to give it back, or restart a stopped resource.</p>
+            <code>{ "lease": "l-a1b2c3d4" }</code>
+          </details>
+          <details>
+            <summary><code>keep</code> Pause idle cleanup</summary>
+            <p>Hold a lease during a long idle task. Use <code>false</code> to resume idle cleanup.</p>
+            <code>{ "lease": "l-a1b2c3d4", "keep": true }</code>
+          </details>
+          <details>
+            <summary><code>release</code> Return a resource</summary>
+            <p>Release a single lease or pass <code>{"all": true}</code> to return all your leases. A Tendy and its attached clients share the same lease, so a release affects all of them.</p>
+            <code>{ "lease": "l-a1b2c3d4" }</code>
+          </details>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <a class="logo" href="#top"><img src="mark.svg" width="26" height="28" alt="">Leasehold</a>
+      <a href="https://brianmeier.dev/">Brian Meier</a>
+      <a href="https://github.com/brianjmeier/leasehold">GitHub <svg class="icon small" aria-hidden="true"><use href="#external"/></svg></a>
+    </footer>
+  </body>
+</html>
