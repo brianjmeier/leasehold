@@ -69,12 +69,12 @@ function renderConfig(prefix, args) {
   const file = document.getElementById(prefix + "file")
   const config = document.getElementById(prefix + "config")
   const command = ["leasehold", ...args]
-  document.getElementById(prefix + "client-help").textContent = client.value === "codex"
-    ? "Run this command in your terminal, then restart Codex."
+  document.getElementById(prefix + "client-help").textContent = ["pi", "codex"].includes(client.value)
+    ? "Run this command in your terminal, then restart " + client.selectedOptions[0].label + "."
     : "Merge this configuration into your client, then restart it."
-  if (client.value === "codex") {
+  if (client.value === "codex" || client.value === "pi") {
     file.textContent = "Terminal"
-    config.textContent = "codex mcp add leasehold -- " + command.join(" ")
+    config.textContent = client.value + " mcp add leasehold -- " + command.join(" ")
   } else if (client.value === "opencode") {
     file.textContent = "opencode.json"
     config.textContent = `{
@@ -106,6 +106,10 @@ function renderConfig(prefix, args) {
 function chooseClient(value) {
   document.getElementById("client").value = value
   document.getElementById("tend-client").value = value
+  const guide = document.getElementById("guide")
+  const adapter = value === "claude" ? "claude-code" : value
+  guide.href = "https://github.com/brianjmeier/leasehold/tree/main/adapters/" + adapter + "#readme"
+  guide.textContent = document.getElementById("client").selectedOptions[0].label + " setup guide"
   renderConfig("", ["mcp"])
   renderConfig("tend-", ["mcp", "--tend"])
 }

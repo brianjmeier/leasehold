@@ -1,7 +1,7 @@
 // Pi extension: refuses direct launches of what leasehold lends, and tells the agent
 // when its leases change (ready, reclaimed, asked to give one back).
 //
-// The lease tools themselves come from the MCP server through pi-mcp-adapter:
+// Pi connects to the MCP server separately through its mcp.json entry.
 //   "leasehold": { "command": "leasehold", "args": ["mcp"] }
 // That server's holder is this pi process, which is the holder this extension follows.
 //

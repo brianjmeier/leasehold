@@ -44,3 +44,28 @@ test("Pi loads the extension and only follows local events for standalone pools"
   assert.deepEqual(hooks({ LEASEHOLD_HOME: "/standalone" }), ["tool_call", "session_start", "session_shutdown"])
   assert.deepEqual(hooks({ LEASEHOLD_TEND_SOCKET: "/tend/daemon.sock" }), ["tool_call"])
 })
+
+test("every client badge links to a setup guide with a working example", () => {
+  const html = read("site/index.html").split('class="wrap clients"')[1]!.split("</div>")[0]!
+  const links = [...html.matchAll(/<a href="([^"]+)">([\s\S]*?)<\/a>/g)]
+  const guides = [
+    ["Claude Code", "claude-code"],
+    ["Codex", "codex"],
+    ["OpenCode", "opencode"],
+    ["Pi", "pi"],
+    ["+ other MCP clients", ""],
+  ] as const
+  assert.equal(links.length, guides.length)
+  for (const [i, [client, path]] of guides.entries()) {
+    const [, href, contents] = links[i]!
+    const folder = "adapters" + (path ? "/" + path : "")
+    assert.equal(contents!.replace(/<[^>]+>/g, "").trim(), client)
+    assert.equal(href, "https://github.com/brianjmeier/leasehold/tree/main/" + folder + "#readme")
+    const guide = read(folder + "/README.md")
+    assert.match(guide, /Give this to your agent/)
+    assert.match(guide, /held/)
+    assert.match(guide, /leasehold mcp|args.*"mcp"/)
+  }
+  assert.deepEqual(JSON.parse(read("adapters/pi/mcp.json")), JSON.parse(read("adapters/claude-code/mcp.json")))
+  assert.ok(read("adapters/codex/README.md").includes(read("adapters/codex/config.toml").trim()))
+})

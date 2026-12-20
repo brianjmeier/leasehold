@@ -108,13 +108,15 @@ h1 span { color: var(--blue); }
   align-items: center;
   gap: clamp(20px, 4vw, 72px);
   border-block: 1px solid var(--line);
-  padding: 32px 0;
+  padding: 26px 0;
 }
 .clients > p { color: var(--muted); font-size: .8rem; white-space: nowrap; }
 .clients ul { flex: auto; display: flex; align-items: center; justify-content: space-around; gap: 10px; }
-.clients li { display: flex; align-items: center; gap: 9px; font-size: clamp(1rem, 1.52vw, 1.32rem); font-weight: 630; letter-spacing: -.035em; }
+.clients li a { display: flex; align-items: center; gap: 9px; font-size: clamp(1rem, 1.52vw, 1.32rem); font-weight: 630; letter-spacing: -.035em; }
+.clients a { min-height: 44px; display: flex; align-items: center; border-radius: 4px; }
+.clients a:hover, .clients a:focus-visible { color: var(--blue); text-decoration: underline; text-underline-offset: 5px; }
 .clients svg { flex: none; width: 1.36em; height: 1.36em; }
-.clients > span { white-space: nowrap; color: var(--muted); font-size: .97rem; letter-spacing: -.01em; }
+.clients > a { white-space: nowrap; color: var(--muted); font-size: .97rem; letter-spacing: -.01em; }
 
 /* Resource pool */
 .split {
@@ -241,8 +243,8 @@ footer .icon { margin-left: 4px; }
   .wrap { width: 90%; }
   .header { min-height: 78px; }
   .clients { gap: 26px; }
-  .clients li { gap: 6px; }
-  .clients > span { font-size: .9rem; }
+  .clients li a { gap: 6px; }
+  .clients > a { font-size: .9rem; }
   .split { grid-template-columns: 39% 56%; }
   .sim-head, .sim-foot, .snippet-head, .sim-table, .snippet pre, .config-file { padding-inline: 20px; }
   .sim-row { font-size: .95rem; }
@@ -253,7 +255,8 @@ footer .icon { margin-left: 4px; }
   .logo img { width: 26px; height: auto; }
   nav, .github { font-size: .9rem; }
   .github { padding: 7px 10px; }
-  .clients > span { display: none; }
+  .clients { display: grid; grid-template-columns: auto 1fr; gap: 12px; }
+  .clients > a { grid-column: 2; justify-self: center; }
   .button { font-size: .97rem; padding: 11px 18px; }
   h1 { font-size: 7.12vw; }
   .lead { font-size: 1.03rem; }
@@ -276,9 +279,10 @@ footer .icon { margin-left: 4px; }
   .illustration { width: min(100%, 395px); margin-inline: auto; }
   .illustration::before { inset: -5% -5%; }
   .clients { display: block; padding-block: 23px; }
-  .clients > p { font-size: .73rem; margin-bottom: 17px; }
-  .clients ul { display: grid; grid-template-columns: 1.2fr 1fr; justify-content: space-between; gap: 14px; }
-  .clients li { gap: 8px; }
+  .clients > p { font-size: .73rem; margin-bottom: 8px; }
+  .clients > a { margin-top: 6px; justify-self: start; }
+  .clients ul { display: grid; grid-template-columns: 1.2fr 1fr; justify-content: space-between; gap: 2px 14px; }
+  .clients li a { gap: 8px; }
   .demo, .tools, .quickstart { padding-block: 54px; }
   .split { gap: 26px; }
   .split > :first-child > p:not(.eyebrow) { margin-top: 14px; }

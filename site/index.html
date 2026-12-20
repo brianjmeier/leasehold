@@ -88,32 +88,40 @@
         <p>Works with</p>
         <ul>
           <li>
-            <svg aria-hidden="true" viewBox="0 0 30 30" stroke="currentColor" stroke-width="3.1">
-              <path d="m1 11 27 8M1 18l28-6M5 25 25 5M12 29 18 1M20 29 10 1M27 23 3 7"/>
-            </svg>
-            Claude Code
+            <a href="https://github.com/brianjmeier/leasehold/tree/main/adapters/claude-code#readme">
+              <svg aria-hidden="true" viewBox="0 0 30 30" stroke="currentColor" stroke-width="3.1">
+                <path d="m1 11 27 8M1 18l28-6M5 25 25 5M12 29 18 1M20 29 10 1M27 23 3 7"/>
+              </svg>
+              Claude Code
+            </a>
           </li>
           <li>
-            <svg aria-hidden="true" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round">
-              <path d="M5 24a7 7 0 0 1 0-13A10.5 10.5 0 0 1 25 11a7 7 0 0 1-1 13Z"/>
-              <path d="m9 12 4.5 4-4.5 4m6 0h6"/>
-            </svg>
-            Codex
+            <a href="https://github.com/brianjmeier/leasehold/tree/main/adapters/codex#readme">
+              <svg aria-hidden="true" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round">
+                <path d="M5 24a7 7 0 0 1 0-13A10.5 10.5 0 0 1 25 11a7 7 0 0 1-1 13Z"/>
+                <path d="m9 12 4.5 4-4.5 4m6 0h6"/>
+              </svg>
+              Codex
+            </a>
           </li>
           <li>
-            <svg aria-hidden="true" viewBox="0 0 30 30" fill="currentColor">
-              <path fill-rule="evenodd" d="M3 2h24v26H3Zm5 5v16h14V7Z"/><path opacity=".42" d="M8 12h14v11H8Z"/>
-            </svg>
-            OpenCode
+            <a href="https://github.com/brianjmeier/leasehold/tree/main/adapters/opencode#readme">
+              <svg aria-hidden="true" viewBox="0 0 30 30" fill="currentColor">
+                <path fill-rule="evenodd" d="M3 2h24v26H3Zm5 5v16h14V7Z"/><path opacity=".42" d="M8 12h14v11H8Z"/>
+              </svg>
+              OpenCode
+            </a>
           </li>
           <li>
-            <svg aria-hidden="true" viewBox="0 0 30 30" fill="currentColor">
-              <path d="M4 4h22v17h-5V9h-4v17h-5V9H9v17H4Z"/>
-            </svg>
-            Pi
+            <a href="https://github.com/brianjmeier/leasehold/tree/main/adapters/pi#readme">
+              <svg aria-hidden="true" viewBox="0 0 30 30" fill="currentColor">
+                <path d="M4 4h22v17h-5V9h-4v17h-5V9H9v17H4Z"/>
+              </svg>
+              Pi
+            </a>
           </li>
         </ul>
-        <span>+ other MCP clients</span>
+        <a href="https://github.com/brianjmeier/leasehold/tree/main/adapters#readme">+ other MCP clients</a>
       </div>
 
       <section class="wrap split demo" id="demo" aria-labelledby="demo-title">
@@ -161,7 +169,7 @@ ln -s "$PWD/bin/leasehold" ~/.local/bin/leasehold</code></pre>
             <div>
               <h3><span>02</span> Connect a client</h3>
               <p>Choose your MCP client. It runs <code>leasehold mcp</code> over stdio. Leasehold starts a local daemon on demand so your agents share one set of pools.</p>
-              <p><span id="client-help">Merge this configuration into your client, then restart it.</span> <a href="https://github.com/brianjmeier/leasehold/tree/main/adapters">Browse adapters</a></p>
+              <p><span id="client-help">Merge this configuration into your client, then restart it.</span> <a href="https://github.com/brianjmeier/leasehold/tree/main/adapters/claude-code#readme" id="guide">Claude Code setup guide</a></p>
             </div>
             <div class="snippet">
               <div class="snippet-head">
@@ -170,6 +178,7 @@ ln -s "$PWD/bin/leasehold" ~/.local/bin/leasehold</code></pre>
                   <option value="claude">Claude Code</option>
                   <option value="codex">Codex</option>
                   <option value="opencode">OpenCode</option>
+                  <option value="pi">Pi</option>
                 </select>
                 <button type="button" data-copy="config"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg>Copy</button>
               </div>
@@ -211,6 +220,7 @@ ln -s "$PWD/bin/leasehold" ~/.local/bin/leasehold</code></pre>
                     <option value="claude">Claude Code</option>
                     <option value="codex">Codex</option>
                     <option value="opencode">OpenCode</option>
+                    <option value="pi">Pi</option>
                   </select>
                   <button type="button" data-copy="tend-config"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg>Copy</button>
                 </div>

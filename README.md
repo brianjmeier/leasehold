@@ -47,9 +47,13 @@ For Codex, run the following command.
 codex mcp add leasehold -- leasehold mcp
 ```
 
-For OpenCode, merge [the server entry](adapters/opencode/opencode.json) into
-`opencode.json`. For Pi, use the [same command and arguments](adapters/claude-code/mcp.json)
-in your MCP adapter. Restart your client after editing its configuration.
+For Pi, run `pi mcp add leasehold -- leasehold mcp`. For OpenCode 2, merge
+[the server entry](adapters/opencode/opencode.json) into `opencode.json`.
+Restart your client after editing its configuration.
+
+Each guide includes an agent setup prompt and verification steps.
+[Claude Code](adapters/claude-code/) · [Codex](adapters/codex/) ·
+[OpenCode](adapters/opencode/) · [Pi](adapters/pi/) · [Other MCP clients](adapters/)
 
 ### 3. Borrow a browser
 

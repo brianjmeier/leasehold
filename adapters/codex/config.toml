@@ -1,0 +1,3 @@
+[mcp_servers.leasehold]
+command = "leasehold"
+args = ["mcp"]
