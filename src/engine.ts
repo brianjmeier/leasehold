@@ -411,6 +411,8 @@ export class Engine {
       (one) => isActive(one) && one.holder.id === ask.holder.id && one.pool === pool.name && one.variant === variant,
     )
     if (held !== undefined) {
+      if (ask.envFile != null && held.envFile !== ask.envFile)
+        throw new LeaseError("release the current lease before choosing another env file")
       if (ask.keep !== undefined) held.keep = ask.keep
       return this.using(held.id)
     }
@@ -774,11 +776,15 @@ export class Engine {
   // ---- the beat ------------------------------------------------------------
 
   // Brings state left by a previous daemon in line with what still runs.
-  recover(): void {
+  recover(marked: ReadonlyMap<string, readonly number[]>): void {
     const boot = this.runner.bootId()
     for (const instance of Object.values(this.state.instances)) {
+      // Process group IDs can be recycled even during one boot. Verify an inherited
+      // marker before adopting a group or sending it any signal from saved state.
+      const groups = marked.get(instance.id) ?? []
+      const owned = instance.boot === boot && instance.pgid !== null && groups.includes(instance.pgid)
       if (instance.state === "starting") {
-        if (instance.boot === boot && instance.pgid !== null) this.runner.killGroups([instance.pgid])
+        if (groups.length) this.runner.killGroups(groups)
         instance.state = "failed"
         instance.reason = "leasehold restarted while it was starting"
         instance.pgid = null
@@ -787,11 +793,16 @@ export class Engine {
           lease.instance = null
         }
       } else if (instance.state === "stopping") {
-        if (instance.boot === boot && instance.pgid !== null) this.runner.killGroups([instance.pgid])
+        if (owned) this.runner.killGroups(groups)
         instance.state = "stopped"
         instance.pgid = null
-      } else if (instance.state === "ready" && (instance.boot !== boot || !this.runner.alive(instance))) {
-        this.lost(instance, instance.boot !== boot ? "the machine restarted" : "it exited while leasehold was down")
+      } else if (instance.state === "ready" && (!owned || !this.runner.alive(instance))) {
+        this.lost(
+          instance,
+          instance.boot !== boot
+            ? "the machine restarted"
+            : "the original process group could not be verified after restart",
+        )
         instance.pgid = null
       }
     }

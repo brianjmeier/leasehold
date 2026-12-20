@@ -140,6 +140,23 @@ describe("leasehold end to end", () => {
     )
   })
 
+  test("a daemon restart recovers the running service without launching a duplicate", async () => {
+    const lease = await client.call<LeaseView>("POST", "/leases", {
+      pool: "web",
+      holder: { id: "recover", pid: process.pid },
+      keep: true,
+    })
+    const ready = await client.call<LeaseView>("GET", `/leases/${lease.id}/wait?timeoutMs=8000`)
+    const url = ready.outputs!.WEB_URL!
+    const first = await (await fetch(url)).text()
+    await daemon.close()
+    daemon = await startDaemon({ config: daemon.engine.config, socket: daemon.socket })
+    const recovered = await client.call<LeaseView>("GET", `/leases/${lease.id}`)
+    assert.equal(recovered.state, "ready")
+    assert.equal(await (await fetch(url)).text(), first)
+    await client.call("POST", `/leases/${lease.id}/release`, {})
+  })
+
   test("a marked process no lease owns is swept", async () => {
     // System executables like /bin/sleep hide their environment on macOS.
     const orphan = spawn(process.execPath, ["-e", "setTimeout(()=>{},30000)"], {

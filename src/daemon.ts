@@ -112,6 +112,9 @@ const serve = async (
   const runner = opts.runner ?? systemRunner()
   const engine = new Engine(config, readState(statePath), runner, (state) => writeState(statePath, state))
 
+  const marked = Object.keys(engine.state.instances).length
+    ? await runner.marked()
+    : new Map<string, readonly number[]>()
   const route = async (req: IncomingMessage, signal: AbortSignal): Promise<unknown> => {
     const url = new URL(req.url ?? "/", "http://leasehold")
     const parts = url.pathname.split("/").filter((one) => one !== "")
@@ -206,7 +209,7 @@ const serve = async (
   })
   try {
     chmodSync(socket, 0o600)
-    engine.recover()
+    engine.recover(marked)
   } catch (error) {
     server.close()
     throw error

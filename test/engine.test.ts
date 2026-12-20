@@ -331,7 +331,7 @@ describe("recovery and sweeping", () => {
     runner.gone.add(engine.lease(a.id).instance as string)
     runner.manual = false
     const again = new Engine(config, engine.state, runner, () => undefined)
-    again.recover()
+    again.recover(runner.marks)
     await settle()
     assert.equal(again.lease(a.id).state, "failed")
     assert.equal(again.lease(b.id).state, "ready", "requeued and started afresh")
@@ -416,4 +416,23 @@ test("a lease cannot report ready if its env file failed", async () => {
   assert.equal(engine.lease(a.id).state, "failed")
   assert.match(engine.lease(a.id).reason!, /permission denied/)
   assert.equal(runner.stopped.length, 1)
+})
+
+test("recovery adopts only verified groups, even when a saved process ID is alive", async () => {
+  const { engine, runner, config } = setup({ web: proc({ maxRunning: 3 }) })
+  const [a, b, c] = ["a", "b", "c"].map((id) => engine.ask({ pool: "web", holder: holder(id) }))
+  await settle()
+  const kept = engine.instanceOf(engine.lease(a!.id))!
+  const stale = engine.instanceOf(engine.lease(b!.id))!
+  const leaving = engine.instanceOf(engine.lease(c!.id))!
+  leaving.state = "stopping"
+  engine.lease(c!.id).state = "released"
+  runner.marks.set(kept.id, [kept.pgid!])
+  runner.marks.set("another-process", [stale.pgid!, leaving.pgid!])
+  engine.recover(runner.marks)
+  assert.equal(engine.lease(a!.id).state, "ready")
+  assert.equal(engine.lease(b!.id).state, "failed")
+  assert.equal(stale.pgid, null)
+  assert.equal(leaving.pgid, null)
+  assert.deepEqual(runner.kills, [])
 })

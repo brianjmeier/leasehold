@@ -1,57 +1,44 @@
 # leasehold
 
-Lease machine resources (browsers, databases, any long-running process) to coding agents,
-and take them back when the agent stops using them.
+Lease a browser, database, or other long-running process to a coding agent. Leasehold
+returns connection details over MCP, limits how many instances run, and reclaims
+resources when agents exit or stop using them.
 
-Each agent talks to a local MCP server over stdio. A daemon owns the processes and
-limits how many run at once. Configure a pool once and use it from different clients.
-
-- **Steer agents toward leases.** Optional command hooks flag patterns such as `chromium --headless`,
-  `supabase start` or `bun run db …`, and tell the agent which tool to use instead.
-- **Asking is async.** The answer comes at once: queued, starting or ready. The agent is told
-  when the resource is ready, and gets its connection values. On request they are also written
-  into an env file, between markers that are removed when the lease ends.
-- **Automatic cleanup.**
-  - A lease ends when its holder process exits.
-  - A lease ends after its idle limit, when nothing used it. Activity probes count as use,
-    for example CDP targets changing or a database having clients.
-  - An instance over its memory cap is killed, and its holder is told why.
-  - Processes carrying a leasehold mark that no lease owns are swept, including ones left
-    behind by a crashed daemon.
-- **Room is shared fairly.** Each pool has a maximum number of running instances and a FIFO
-  queue. When the pool is full and someone waits, the least recently used holder is asked
-  whether it still needs its instance. If it doesn't answer in time, it is released (or
-  spared, if configured).
-- **Data survives idling when you want it to.** `idlePolicy: "stop"` takes the instance down
-  but keeps the lease and its workdir. The next `using` brings it back with the same data.
-- **Share what can be shared.** In a `shared` pool, one instance serves every holder and stops
-  when the last one lets go. A `dedicated` pool gives each holder its own instance. So the
-  expensive parts of a stack can be shared, and only what each agent asks for is duplicated.
-
-Use the MCP server, CLI, or local
-HTTP API. Add new resource kinds through configuration.
+- **Per-agent or shared instances.** Each holder in a dedicated pool has its own
+  instance. In a shared pool, holders of the same variant use one instance until
+  the last holder releases it.
+- **Waiting and contention.** Full pools queue requests in order. A waiting request
+  can prompt the least recently active holder to give back an instance. Choose how
+  long to wait for an answer and whether to release or spare it.
+- **Connection details.** The lease tool waits up to 60 seconds by default. Set
+  `waitMs` to zero to return immediately. Poll with `lease_wait` or request a
+  workspace env file with values that are removed on release.
+- **Cleanup.** Configure activity probes, memory caps, and idle limits. Dedicated
+  pools can use `idlePolicy: "stop"` to retain data for the next `using` call.
+- **Optional command hooks.** Steer direct launches such as `chromium --headless`
+  or `supabase start` toward a configured pool.
 
 ## How it fits together
 
 ```
 agent ──stdio── leasehold mcp ─┐
 agent ──stdio── leasehold mcp ─┼─unix socket── leasehold daemon ── pools ── processes / containers
-hook  ──────── leasehold guard │                (one per machine,
+hook  ──────── leasehold guard │                (one per state directory,
 script ─────── leasehold lease ┘                 state on disk)
 ```
 
-Each agent runs its own `leasehold mcp` over stdio. They all talk to one daemon per machine,
+Each agent runs its own `leasehold mcp` over stdio. Clients with the same state directory share a daemon,
 which starts on demand. The daemon keeps its state in `~/.local/state/leasehold/state.json`.
-After a restart it re-adopts what still runs and kills what was half-started.
+After a restart it checks process markers before adopting live groups or cleaning up interrupted launches.
 
 A lease's **holder** is the process that started the MCP server, which is the agent itself.
 So when the agent exits, its leases end. Set `LEASEHOLD_HOLDER` / `LEASEHOLD_HOLDER_PID`
-when something else should be the holder, such as a supervisor that runs many agents.
+when a supervisor manages several agents. Give each agent its own holder ID.
 
 ## Install
 
-Use Node 22.18 or later on macOS or Linux. Run the CLI from a checkout so Node can load
-the TypeScript sources directly. The runtime uses only Node built-ins.
+Use Node 22.18 or later on macOS or Linux. The runtime uses only Node built-ins.
+For a standalone install from a checkout, put `~/.local/bin` on your PATH and run
 
 ```sh
 git clone https://github.com/brianjmeier/leasehold.git
