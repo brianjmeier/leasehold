@@ -1,4 +1,4 @@
 #!/usr/bin/env sh
 # Resolve symlinks so `ln -s .../leasehold/bin/leasehold ~/.local/bin/` works.
 self=$(readlink -f "$0" 2>/dev/null || realpath "$0")
-exec node --no-warnings -- "$(dirname "$self")/../src/cli.ts" "$@"
+exec node --no-warnings -- "$(dirname "$self")/run.mjs" "$@"

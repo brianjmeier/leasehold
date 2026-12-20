@@ -55,7 +55,7 @@ const once = <T>(socket: string, method: string, path: string, body: unknown, ti
     req.end()
   })
 
-const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url))
+const CLI = fileURLToPath(new URL("../bin/run.mjs", import.meta.url))
 
 export const spawnDaemon = (home: string, socket = socketPath(home)): void => {
   mkdirSync(home, { recursive: true, mode: 0o700 })

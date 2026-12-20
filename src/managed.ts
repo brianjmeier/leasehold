@@ -8,7 +8,7 @@ import {
   MINUTE,
   ANSWER_WITHIN_MS,
   sparedFor,
-} from "./policy.ts"
+} from "leasehold/policy"
 
 export type State<Connect> =
   | {
