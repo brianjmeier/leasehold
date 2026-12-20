@@ -1,4 +1,4 @@
-import { startStack } from "../../drivers/supabase/index.ts"
+import { startStack, hasManifest } from "../../drivers/supabase/index.ts"
 import { availableSlots } from "../../core/policy.ts"
 import type { Pool, Variant } from "../config.ts"
 import { varsOf, RUNNING, type Instance, type Runner, type Started, type State } from "./model.ts"
@@ -54,7 +54,14 @@ export function placement(state: State, runner: Runner) {
           instance.port = portOf(pool, slot)
           return true
         }
-        const { outputs, checkout } = await startStack(stack, move)
+        const resume = await hasManifest(stack)
+        const result = await startStack(stack, move, () => instance.state === "starting").catch((error: Error) => ({
+          kind: "failed" as const,
+          why: error.message,
+          preserve: resume,
+        }))
+        if ("kind" in result) return result
+        const { outputs, checkout } = result
         instance.checkout = checkout
         instance.port = Number(new URL(outputs.DATABASE_URL!).port)
         return { kind: "started", boot: runner.bootId(), pgid: null, outputs }

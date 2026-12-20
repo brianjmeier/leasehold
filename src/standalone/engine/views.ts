@@ -64,7 +64,7 @@ export class Views {
     const what = `${lease.variant} ${lease.pool}`
     const pool = this.config.pools[lease.pool]
     if (lease.state === "queued") {
-      const most = pool?.maxRunning ?? 0
+      const most = this.state.limits?.[lease.pool] ?? pool?.maxRunning ?? 0
       return `Lease ${lease.id}: your ${what} waits for room (${this.running(lease.pool)} of ${most} running, you are number ${position} in line). You will be told when it is ready; do not start one yourself.`
     }
     if (lease.state === "starting")
@@ -122,7 +122,7 @@ export class Views {
       variants: Object.keys(pool.variants),
       defaultVariant: pool.defaultVariant,
       running: this.running(pool.name),
-      maxRunning: pool.maxRunning,
+      maxRunning: this.state.limits?.[pool.name] ?? pool.maxRunning,
       waiting: this.queue(pool.name).length,
       idleMs: pool.idleMs,
     }))

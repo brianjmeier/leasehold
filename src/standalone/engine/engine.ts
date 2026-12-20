@@ -34,11 +34,11 @@ export class Engine {
   private readonly views: Views
   private readonly journal: Journal
   private readonly sweepOrphans: () => Promise<readonly string[]>
-  private readonly limits = new Map<string, number>()
   limit(pool: string, limit: number) {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > this.pool(pool).slots)
       throw new LeaseError("Invalid pool limit")
-    this.limits.set(pool, limit)
+    this.state.limits ??= {}
+    this.state.limits[pool] = limit
   }
   private lastSweep = 0
   private ticking = false
@@ -194,8 +194,10 @@ export class Engine {
       return this.using(held.id)
     }
     const now = this.runner.now()
+    let id = mint("l")
+    while (Object.hasOwn(this.state.leases, id)) id = mint("l")
     const lease: Lease = {
-      id: mint("l"),
+      id,
       launch: ask.launch,
       pool: pool.name,
       variant,
@@ -233,7 +235,7 @@ export class Engine {
     if (lease.state === "stopped") {
       lease.state = "queued"
       lease.reason = null
-      lease.instance = null
+      if (this.pool(lease.pool).driver !== "supabase") lease.instance = null
       this.admit(this.pool(lease.pool))
       if (lease.state === "queued") this.emit(lease, "queued")
     }
@@ -254,6 +256,11 @@ export class Engine {
 
   release(id: string, reason: string | null = null): LeaseView {
     const lease = this.lease(id)
+    if (lease.state === "failed") {
+      lease.state = "released"
+      this.changed()
+      return this.view(lease)
+    }
     if (!isActive(lease)) return this.view(lease)
     this.end(lease, "released", reason, "released")
     this.settleInstances()
@@ -324,8 +331,10 @@ export class Engine {
         )
       )
         return
-      if (!hasCapacity(this.views.running(pool.name), 0, this.limits.get(pool.name) ?? pool.maxRunning)) return
-      const slot = this.placement.freeSlots(pool)[0]
+      if (!hasCapacity(this.views.running(pool.name), 0, this.state.limits?.[pool.name] ?? pool.maxRunning)) return
+      const free = this.placement.freeSlots(pool)
+      const previous = this.instanceOf(lease)
+      const slot = previous && database(previous) && free.includes(previous.slot) ? previous.slot : free[0]
       if (slot === undefined) return
       this.launch(pool, lease, slot)
     }
@@ -402,6 +411,15 @@ export class Engine {
       return
     }
     const leases = this.leasesOn(instance)
+    if (started.kind === "failed" && started.preserve && database(instance)) {
+      // A failed resume cannot authorize deleting a previously usable volume.
+      for (const lease of leases) this.end(lease, "stopped", started.why, "failed")
+      instance.state = "stopped"
+      instance.reason = started.why
+      this.changed()
+      this.admitAll()
+      return
+    }
     if (started.kind === "failed") {
       instance.state = "failed"
       instance.reason = started.why
@@ -698,7 +716,7 @@ export class Engine {
       const ready = Object.values(this.state.leases).filter((one) => one.pool === pool.name && one.state === "ready")
       for (const one of ready) if (one.asked?.for !== waiter?.id) one.asked = null
       const open = ready.filter((one) => one.asked !== null)
-      if (waiter === undefined || this.views.running(pool.name) < (this.limits.get(pool.name) ?? pool.maxRunning)) {
+      if (waiter === undefined || this.views.running(pool.name) < (this.state.limits?.[pool.name] ?? pool.maxRunning)) {
         for (const one of open) one.asked = null
         continue
       }

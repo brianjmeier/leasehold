@@ -6,6 +6,7 @@ import { clearEnv, writeEnv } from "../system/env.ts"
 export type Ref = { id: string; pool: string; variant: string; envFile: string | null; keep: boolean }
 const outputsOf = (connect: Held["connect"]): Record<string, string> => {
   const values = {
+    URL: connect?.url,
     CDP_URL: connect?.cdpUrl,
     CDP_WS_ENDPOINT: connect?.wsEndpoint,
     DATABASE_URL: connect?.dbUrl,
@@ -19,7 +20,7 @@ const outputsOf = (connect: Held["connect"]): Record<string, string> => {
 }
 
 // IDs and env markers belong to this stdio connection. Drivers, queue
-// positions and the actual leases always belong to Tend.
+// positions and resource lifetimes belong to the worker.
 export function references(holder: Holder) {
   const refs = new Map<string, Ref>()
   let closed = false
@@ -54,7 +55,7 @@ export function references(holder: Holder) {
       const error = await writeEnv(ref.envFile, id, outputs)
       if (error) throw new Error("Tend lease is ready but the env file could not be updated: " + error)
     }
-    const address = outputs?.CDP_URL ?? outputs?.DATABASE_URL
+    const address = outputs?.CDP_URL ?? outputs?.DATABASE_URL ?? outputs?.URL
     return {
       id,
       pool,

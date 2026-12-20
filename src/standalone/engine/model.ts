@@ -49,6 +49,7 @@ export type Instance = {
 }
 
 export type State = {
+  limits?: Record<string, number>
   leases: Record<string, Lease>
   instances: Record<string, Instance>
   seq: number
@@ -62,7 +63,7 @@ export type Started =
       readonly boot: string
       readonly outputs?: Record<string, string>
     }
-  | { readonly kind: "failed"; readonly why: string }
+  | { readonly kind: "failed"; readonly why: string; readonly preserve?: boolean }
 
 export type Vars = Readonly<Record<string, string>>
 

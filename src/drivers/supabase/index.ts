@@ -19,7 +19,7 @@ import {
 } from "./project.ts"
 import { configure, inspect, inside } from "./files.ts"
 import { linesFor } from "./checkout.ts"
-import { containers, docker, run, lines, label, removeProject, PortBusy } from "./commands.ts"
+import { existsProject, containers, docker, run, lines, label, removeProject, PortBusy } from "./commands.ts"
 
 type Stack = { leaseId: string; workdir: string; variant: string; launch: Launch; slot: number }
 type Saved = { project: string; login: string; apiSeed: string; seeded: boolean; digest: string; createdEnv?: boolean }
@@ -33,6 +33,14 @@ async function save(stack: Stack, record: Saved) {
   await writeFile(file + ".tmp", JSON.stringify(record), { mode: 0o600 })
   await rename(file + ".tmp", file)
 }
+export const hasManifest = (stack: Stack) =>
+  lstat(fileOf(stack)).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return false
+      throw error
+    },
+  )
 async function saved(stack: Stack): Promise<Saved | null> {
   const text = await readFile(fileOf(stack), "utf8").catch((e: NodeJS.ErrnoException) => {
     if (e.code !== "ENOENT") throw e
@@ -89,11 +97,13 @@ async function checked(stack: Stack, record: Saved): Promise<Connect> {
   return { ...details, dbUrl: url.href }
 }
 
-export async function startStack(stack: Stack, another: () => Promise<boolean>) {
+export async function startStack(stack: Stack, another: () => Promise<boolean>, wanted: () => boolean = () => true) {
   const workdir = workspaceOf(stack)
   await mkdir(stack.workdir, { recursive: true, mode: 0o700 })
   const prior = await saved(stack)
   const project = identity(stack)
+  if (!prior && (await existsProject(project)))
+    throw new Error("An existing Docker project has this lease identifier. No resources were changed.")
   const record: Saved = prior ?? {
     project,
     login: secret(),
@@ -148,6 +158,9 @@ export async function startStack(stack: Stack, another: () => Promise<boolean>) 
       SUPABASE_ANON_KEY: details.anonKey,
       SUPABASE_SERVICE_ROLE_KEY: details.serviceRoleKey,
     })
+  if (!wanted()) throw new Error("The lease ended during Supabase startup")
+  if ((await inspect(stack.launch, needs(stack.variant))).digest !== record.digest)
+    throw new Error("Workspace changed during Supabase startup. Request another lease.")
   const env = Object.fromEntries(linesFor(recipe.env, details).map((line) => [line.name, line.value]))
   const envFile = recipe.envFile ? await inside(stack.launch.workspace, recipe.envFile) : null
   if (envFile) {
@@ -165,6 +178,7 @@ export async function startStack(stack: Stack, another: () => Promise<boolean>) 
     if (error) throw new Error(error)
   }
   if (recipe.seed.length && !record.seeded) {
+    if (!wanted()) throw new Error("The lease ended before seeding")
     await run(recipe.seed[0]!, recipe.seed.slice(1), { cwd: stack.launch.workspace, seedEnv: env, timeout: 600000 })
     record.seeded = true
     await save(stack, record)
@@ -220,8 +234,8 @@ export async function stopStack(stack: Stack, keep: boolean) {
 export async function isMissing(stack: Stack) {
   try {
     const project = identity(stack)
-    const active = await docker("ps", "-q", "--filter", label(project))
-    if (active) return false
+    const active = await docker("ps", "--format", "{{.Names}}", "--filter", label(project))
+    if (lines(active).includes("supabase_db_" + project)) return false
     return !lines(await docker("ps", "--format", "{{.Names}}")).includes("supabase_db_" + project)
   } catch {
     return false

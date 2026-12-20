@@ -139,10 +139,14 @@ const activityOf = (value: unknown, where: string): Activity | null => {
   return fail(where, "must be {cdp} or {command}")
 }
 
-const variantOf = (raw: unknown, where: string): Variant => {
+const variantOf = (raw: unknown, where: string, managed = false): Variant => {
   if (!isRaw(raw)) return fail(where, "must be an object")
-  const start = typeof raw.start === "string" ? ["sh", "-c", raw.start] : strList(raw.start, `${where}.start`)
-  if (start.length === 0) fail(`${where}.start`, "must not be empty")
+  const start = managed
+    ? []
+    : typeof raw.start === "string"
+      ? ["sh", "-c", raw.start]
+      : strList(raw.start, `${where}.start`)
+  if (!managed && start.length === 0) fail(`${where}.start`, "must not be empty")
   return {
     start,
     env: strMap(raw, "env", where),
@@ -159,7 +163,10 @@ const poolOf = (name: string, raw: unknown): Pool => {
   const where = `pools.${name}`
   if (!/^[a-z][a-z0-9_-]*$/.test(name)) fail(where, "name must be lowercase letters, digits, - or _")
   if (!isRaw(raw)) return fail(where, "must be an object")
-  if (raw.driver !== undefined && !["chrome", "supabase", "server"].includes(String(raw.driver)))
+  if (
+    raw.driver !== undefined &&
+    (typeof raw.driver !== "string" || !["chrome", "supabase", "server"].includes(raw.driver))
+  )
     return fail(where, "unknown resource driver")
   if (
     raw.driver === "supabase" &&
@@ -175,13 +182,17 @@ const poolOf = (name: string, raw: unknown): Pool => {
   if (!isRaw(variantsRaw) || Object.keys(variantsRaw).length === 0)
     return fail(`${where}.variants`, "must name at least one variant")
   const variants = Object.fromEntries(
-    Object.entries(variantsRaw).map(([v, one]) => [v, variantOf(one, `${where}.variants.${v}`)]),
+    Object.entries(variantsRaw).map(([v, one]) => [
+      v,
+      variantOf(one, where + ".variants." + v, raw.driver === "server" || raw.driver === "supabase"),
+    ]),
   )
   const defaultVariant = str(raw, "defaultVariant", where, Object.keys(variants)[0])
   if (!Object.hasOwn(variants, defaultVariant))
     fail(`${where}.defaultVariant`, `names no variant (${Object.keys(variants).join(", ")})`)
   const mode = str(raw, "mode", where, "dedicated")
   if (mode !== "dedicated" && mode !== "shared") fail(`${where}.mode`, "must be dedicated or shared")
+  if (raw.driver && mode === "shared") return fail(where, "workspace drivers require dedicated instances")
   const guardRaw = raw.guard
   const guard: Guard | null = isRaw(guardRaw)
     ? {
@@ -303,7 +314,6 @@ export const BUILTIN_POOLS: Readonly<Record<string, unknown>> = {
       ["db", "auth", "full"].map((needs) => [
         needs,
         {
-          start: ["supabase", "start"],
           readyTimeoutMs: 900000,
           readyMessage: "Private Supabase {variant} database is ready. Use DATABASE_URL from the lease outputs.",
         },
@@ -318,7 +328,7 @@ export const BUILTIN_POOLS: Readonly<Record<string, unknown>> = {
     slots: 32,
     maxMemoryMb: 2048,
     variants: {
-      dev: { start: ["sh", "-c", "exit 1"], outputs: { URL: "http://127.0.0.1:{port}" }, readyTimeoutMs: 30000 },
+      dev: { outputs: { URL: "http://127.0.0.1:{port}" }, readyTimeoutMs: 30000 },
     },
   },
 }

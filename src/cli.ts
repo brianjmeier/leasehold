@@ -180,7 +180,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
             notify: false,
             instructions:
               options.instructions ??
-              "Tend owns the resource pools. Call lease, use lease_wait if it is building or queued, and release when done. A Tendy and its attached clients share the same live lease. Releasing it affects that Tendy.",
+              "Tend shares the Leasehold pools. Call lease, use lease_wait if it is building or queued, and release when done. A Tendy and its attached clients share the same live lease. Releasing it affects that Tendy.",
           })
         } finally {
           await proxy.close()

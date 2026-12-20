@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs"
+import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { loadConfig } from "../standalone/config.ts"
 import { openPools, localService } from "../standalone/runtime.ts"
 import type { Launch } from "../contracts/leases.ts"
@@ -13,6 +16,22 @@ function object(value: unknown): value is Record<string, unknown> {
 // metadata. The parent selects the identity and supplies trusted settings.
 // Resource names and tool arguments are the same as standalone MCP.
 export async function runWorker(home: string) {
+  // Never run the pre-driver preview's live stacks alongside fresh ones.
+  // Its database contains host-owned process groups and Docker volumes.
+  const legacy = join(home, "pools.sqlite")
+  if (existsSync(legacy) && !existsSync(join(home, "state.json"))) {
+    const db = new DatabaseSync(legacy, { readOnly: true })
+    try {
+      for (const row of db.prepare("SELECT body FROM pools").all()) {
+        if (Object.keys(JSON.parse(String(row.body))).length)
+          throw new Error(
+            "This preview has saved resources. Release them with the earlier Tend build before upgrading.",
+          )
+      }
+    } finally {
+      db.close()
+    }
+  }
   const config = { ...loadConfig(undefined, home), home }
   const runtime = await openPools(config)
   const { engine } = runtime
@@ -28,6 +47,10 @@ export async function runWorker(home: string) {
     const holder = { id: owner, pid: host.temporary === true ? process.ppid : null, label: null }
     const { tools } = await leaseTools(service, { ...defaults, holder, pools: pool ? [pool] : null })
     if (host.summary === true) {
+      const latest = new Map<string, ReturnType<typeof engine.list>[number]>()
+      for (const row of engine.list({ pool, all: true })) {
+        if (owner === "board" || owner === row.holder.id) latest.set(row.holder.id, row)
+      }
       // The board receives a redacted inventory, never credentials or environment values.
       return tools
         .filter((tool) => tool.name === "held")
@@ -35,8 +58,8 @@ export async function runWorker(home: string) {
           ...tool,
           call: async () => ({
             text: "Pool inventory",
-            data: engine
-              .list({ pool })
+            data: [...latest.values()]
+              .filter((row) => row.state !== "released")
               .map(({ id, holder, state, variant, keep, position, port, label }) => ({
                 id,
                 owner: holder.id,

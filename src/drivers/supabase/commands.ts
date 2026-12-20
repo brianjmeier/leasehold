@@ -40,6 +40,13 @@ export const lines = (value: string) => value.split(/\r?\n/).filter(Boolean)
 export const containers = async (project: string) => lines(await docker("ps", "-aq", "--filter", label(project)))
 const volumes = async (project: string) => lines(await docker("volume", "ls", "-q", "--filter", label(project)))
 const networks = async (project: string) => lines(await docker("network", "ls", "-q", "--filter", label(project)))
+export async function existsProject(project: string) {
+  return (
+    (await containers(project)).length > 0 ||
+    (await volumes(project)).length > 0 ||
+    (await networks(project)).length > 0
+  )
+}
 export async function removeProject(project: string) {
   if (!/^lh-[a-f0-9]{16}-l-[a-f0-9]{8}$/.test(project)) throw new Error("Unrecognized Leasehold project")
   const ids = await containers(project)
@@ -48,6 +55,5 @@ export async function removeProject(project: string) {
   if (data.length) await docker("volume", "rm", ...data)
   const net = await networks(project)
   if (net.length) await docker("network", "rm", ...net)
-  if ((await containers(project)).length || (await volumes(project)).length || (await networks(project)).length)
-    throw new Error("The previous stack has not finished closing")
+  if (await existsProject(project)) throw new Error("The previous stack has not finished closing")
 }

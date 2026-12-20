@@ -11,10 +11,15 @@ export const readState = (path: string): State => {
   if (!existsSync(path)) return emptyState()
   try {
     const raw = JSON.parse(readFileSync(path, "utf8")) as State
-    return { leases: raw.leases ?? {}, instances: raw.instances ?? {}, seq: raw.seq ?? 0, events: raw.events ?? [] }
+    return {
+      limits: raw.limits ?? {},
+      leases: raw.leases ?? {},
+      instances: raw.instances ?? {},
+      seq: raw.seq ?? 0,
+      events: raw.events ?? [],
+    }
   } catch {
-    renameSync(path, `${path}.unreadable-${Date.now()}`)
-    return emptyState()
+    throw new Error("Cannot read the saved Leasehold state. Check " + path + " before restarting.")
   }
 }
 
@@ -85,7 +90,16 @@ export function localService(engine: Engine, launch?: Launch, pool?: string): Le
       return get(engine.ask(ask).id)
     },
     get,
-    list: async (holder) => Promise.all(engine.list({ holder, pool }).map((row) => get(row.id))),
+    list: async (holder) => {
+      const rows = engine.list({ holder, pool })
+      // A supervisor polls after the initiating call returns. Keep a failed
+      // launch visible until it is acknowledged or superseded.
+      if (pool && holder && !rows.length) {
+        const last = engine.list({ pool, holder, all: true }).at(-1)
+        if (last?.state === "failed") return [last]
+      }
+      return Promise.all(rows.map((row) => get(row.id)))
+    },
     wait: async (id, ms) => {
       await engine.waitSettled(id, ms)
       return get(id)

@@ -132,6 +132,16 @@ try {
       })
       assert.equal(res.status, 200)
       assert.deepEqual(await res.json(), [{ id: 2 }])
+      console.log("Verified SQL, Auth and REST. Checking recovery from confirmed database loss.")
+      // Stop just this disposable local CLI project, retaining its volume.
+      const directory = join(root, "leases", lease.id, "project")
+      execFileSync("supabase", ["stop", "--workdir", directory], { stdio: "ignore", timeout: 180000 })
+      await until(() => JSON.parse(readFileSync(join(root, "state.json"), "utf8")).leases[lease.id].state === "stopped")
+      const resumed = await a("lease", { pool, variant, waitMs: 240000 })
+      assert.equal(resumed.state, "ready")
+      assert.equal(resumed.id, lease.id)
+      assert.equal(sql(resumed.outputs!.DATABASE_URL!, "select count(*) from public.lh_test"), "2")
+      assert.equal(readFileSync(join(project, ".seeded"), "utf8"), "seeded\n")
       await a("release", { lease: lease.id })
       console.log("Supabase queue, migration, verified checkout, seed once, SQL, Auth and REST passed")
     }

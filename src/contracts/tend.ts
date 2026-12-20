@@ -42,6 +42,7 @@ export type Held = {
   why?: string
   waits?: { ahead: number } | null
   connect?: {
+    url?: string
     cdpUrl?: string
     wsEndpoint?: string
     dbUrl?: string
