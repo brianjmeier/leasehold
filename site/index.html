@@ -4,12 +4,12 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Leasehold — Shared resource pools for coding agents</title>
-    <meta name="description" content="Give coding agents local browsers and databases through MCP. Leasehold queues requests, reuses leases and cleans up when agents leave.">
+    <meta name="description" content="Leasehold is a standalone MCP server for coding agents. Share local browser and database pools, queue requests and reclaim idle resources.">
     <link rel="canonical" href="https://leasehold.brianmeier.dev/">
     <link rel="icon" href="mark.svg" type="image/svg+xml">
     <meta name="theme-color" content="#f9f9f4">
     <meta property="og:title" content="Leasehold — One machine. Many agents.">
-    <meta property="og:description" content="Shared resource pools for coding agents. Borrow browsers and databases over MCP.">
+    <meta property="og:description" content="A standalone MCP server that lets coding agents borrow browsers and databases on your machine.">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://leasehold.brianmeier.dev/">
     <meta property="og:image" content="https://leasehold.brianmeier.dev/share.png">
@@ -72,9 +72,9 @@
     <main id="main">
       <section class="wrap hero" aria-labelledby="headline">
         <div class="intro">
-          <p class="eyebrow">MCP resource manager</p>
+          <p class="eyebrow">Standalone MCP server</p>
           <h1 id="headline">One machine.<br><span>Many agents.</span></h1>
-          <p class="lead">Leasehold lets coding agents borrow browsers and databases through MCP. It queues requests and reclaims idle resources.</p>
+          <p class="lead">Leasehold lets coding agents borrow browsers and databases on your machine. It queues requests and frees up idle resources.</p>
           <div class="actions">
             <a class="button primary" href="#quickstart">Get started <svg class="icon" aria-hidden="true"><use href="#down"/></svg></a>
             <a class="button" href="#demo"><svg class="icon" aria-hidden="true"><use href="#play"/></svg>Try demo</a>
@@ -120,7 +120,7 @@
         <div>
           <p class="eyebrow">How it works</p>
           <h2 id="demo-title">Three agents.<br>Two browsers.</h2>
-          <p>When an agent requests the same browser twice, Leasehold reuses its lease. When the pool fills up, the next agent waits for a free slot.</p>
+          <p>Set a limit for your machine. If two agents are using both browser slots, a third waits in line. An agent that asks twice gets its existing browser back.</p>
           <p>Release a browser in the simulation. The next agent gets a fresh profile, keeping each session private.</p>
         </div>
         <div class="simulator">
@@ -145,7 +145,7 @@
           <div class="split step">
             <div>
               <h3><span>01</span> Install Leasehold</h3>
-              <p>Use Node.js 22.18 or later on macOS or Linux. Run directly from the checkout. Make sure <code>~/.local/bin</code> is on your client’s <code>PATH</code> or use the absolute path to <code>bin/leasehold</code>.</p>
+              <p>Use Node.js 22.18 or later on macOS or Linux. Leasehold runs directly from the checkout. Make sure <code>~/.local/bin</code> is on your client’s <code>PATH</code> or use the absolute path to <code>bin/leasehold</code>.</p>
             </div>
             <div class="snippet">
               <div class="snippet-head">Terminal
@@ -160,12 +160,7 @@ ln -s "$PWD/bin/leasehold" ~/.local/bin/leasehold</code></pre>
           <div class="split step">
             <div>
               <h3><span>02</span> Connect a client</h3>
-              <div class="chooser" role="group" aria-label="Resource manager">
-                <button type="button" data-host="local" aria-pressed="true">Automatic</button>
-                <button type="button" data-host="tend" aria-pressed="false">Require Tend</button>
-              </div>
-              <p id="local-help">Leasehold detects Tend at its usual location. Otherwise it starts its own local daemon on demand. Chrome is built in. Add other services with a <a href="https://github.com/brianjmeier/leasehold/blob/main/leasehold.example.json">pool configuration</a>.</p>
-              <p id="tend-help" hidden>Start a compatible build from <a href="https://github.com/brianjmeier/tend/pull/152">Tend’s draft PR #152</a>. The bridge shares Tend’s Chrome and Supabase pools. It exits if Tend is unavailable. Independent sessions get private leases.</p>
+              <p>Choose your MCP client. It runs <code>leasehold mcp</code> over stdio. Leasehold starts a local daemon on demand so your agents share one set of pools.</p>
               <p><span id="client-help">Merge this configuration into your client, then restart it.</span> <a href="https://github.com/brianjmeier/leasehold/tree/main/adapters">Browse adapters</a></p>
             </div>
             <div class="snippet">
@@ -178,7 +173,7 @@ ln -s "$PWD/bin/leasehold" ~/.local/bin/leasehold</code></pre>
                 </select>
                 <button type="button" data-copy="config"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg>Copy</button>
               </div>
-              <div id="file">.mcp.json</div>
+              <div id="file" class="config-file">.mcp.json</div>
               <pre tabindex="0" aria-label="MCP client configuration"><code id="config">{
   "mcpServers": {
     "leasehold": {
@@ -201,6 +196,39 @@ ln -s "$PWD/bin/leasehold" ~/.local/bin/leasehold</code></pre>
               <pre><code id="prompt">Use Leasehold to lease a headless Chrome browser. Request the same browser twice and check that the lease IDs match. Then release it and call held to verify it’s gone.</code></pre>
             </div>
           </div>
+          <details class="integration" id="tend">
+            <summary><span>Optional</span> Share pools with Tend</summary>
+            <div class="split">
+              <div>
+                <p>If you already use <a href="https://github.com/brianjmeier/tend/pull/152">a compatible Tend build</a>, Leasehold detects it at its default location. Use <code>--tend</code> to require its daemon and share its Chrome and Supabase pools.</p>
+                <p>Releasing a dedicated Tend database deletes its data. If you connect as a Tendy, releasing a lease also releases it for that Tendy.</p>
+                <p><span id="tend-client-help">Merge this configuration into your client, then restart it.</span> <a href="https://github.com/brianjmeier/leasehold/blob/main/docs/tend.md">Tend setup guide</a></p>
+              </div>
+              <div class="snippet">
+                <div class="snippet-head">
+                  <label for="tend-client" class="sr-only">MCP client for Tend</label>
+                  <select id="tend-client">
+                    <option value="claude">Claude Code</option>
+                    <option value="codex">Codex</option>
+                    <option value="opencode">OpenCode</option>
+                  </select>
+                  <button type="button" data-copy="tend-config"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg>Copy</button>
+                </div>
+                <div id="tend-file" class="config-file">.mcp.json</div>
+                <pre tabindex="0" aria-label="MCP client configuration for Tend"><code id="tend-config">{
+  "mcpServers": {
+    "leasehold": {
+      "command": "leasehold",
+      "args": [
+        "mcp",
+        "--tend"
+      ]
+    }
+  }
+}</code></pre>
+              </div>
+            </div>
+          </details>
           <p id="copy-message" class="sr-only" role="status"></p>
         </div>
       </section>
@@ -210,7 +238,7 @@ ln -s "$PWD/bin/leasehold" ~/.local/bin/leasehold</code></pre>
           <p class="eyebrow">MCP tools</p>
           <h2 id="tools-title">Six core tools.</h2>
           <p>Inspect a lease or change how long to hold it. Open a tool to see example arguments.</p>
-          <p>Use disposable data for testing. Releasing a dedicated Tend database deletes its contents.</p>
+          <p>Chrome is built in. Add a database or any other long-running service with a <a href="https://github.com/brianjmeier/leasehold/blob/main/leasehold.example.json">pool configuration</a>.</p>
           <a class="docs" href="https://github.com/brianjmeier/leasehold#readme">Read the documentation <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
         </div>
         <div class="tool-list">
@@ -241,7 +269,7 @@ ln -s "$PWD/bin/leasehold" ~/.local/bin/leasehold</code></pre>
           </details>
           <details>
             <summary><code>release</code> Return a resource</summary>
-            <p>Release a single lease or pass <code>{"all": true}</code> to return all your leases. A Tendy and its attached clients share the same lease, so a release affects all of them.</p>
+            <p>Give back one resource or pass <code>{"all": true}</code> to release all your leases. In a shared pool, other holders can keep using the same instance.</p>
             <code>{ "lease": "l-a1b2c3d4" }</code>
           </details>
         </div>

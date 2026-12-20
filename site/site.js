@@ -64,22 +64,12 @@ document.getElementById("reset").addEventListener("click", () => {
 renderPool()
 
 // Keep the examples in step with the adapters in the repository.
-const client = document.getElementById("client")
-const hosts = document.querySelectorAll("[data-host]")
-const file = document.getElementById("file")
-const config = document.getElementById("config")
-let host = "local"
-
-function renderConfig() {
-  for (const button of hosts) {
-    button.setAttribute("aria-pressed", String(button.dataset.host === host))
-  }
-  document.getElementById("local-help").hidden = host !== "local"
-  document.getElementById("tend-help").hidden = host !== "tend"
-
-  const args = host === "tend" ? ["mcp", "--tend"] : ["mcp"]
+function renderConfig(prefix, args) {
+  const client = document.getElementById(prefix + "client")
+  const file = document.getElementById(prefix + "file")
+  const config = document.getElementById(prefix + "config")
   const command = ["leasehold", ...args]
-  document.getElementById("client-help").textContent = client.value === "codex"
+  document.getElementById(prefix + "client-help").textContent = client.value === "codex"
     ? "Run this command in your terminal, then restart Codex."
     : "Merge this configuration into your client, then restart it."
   if (client.value === "codex") {
@@ -111,14 +101,20 @@ function renderConfig() {
   }
 }
 
-for (const button of hosts) {
-  button.addEventListener("click", () => {
-    host = button.dataset.host
-    renderConfig()
-  })
+// Both snippets follow the selected client. The primary example always uses
+// the plain MCP command, even after opening the optional integration.
+function chooseClient(value) {
+  document.getElementById("client").value = value
+  document.getElementById("tend-client").value = value
+  renderConfig("", ["mcp"])
+  renderConfig("tend-", ["mcp", "--tend"])
 }
-client.addEventListener("change", renderConfig)
-renderConfig()
+
+for (const id of ["client", "tend-client"]) {
+  const select = document.getElementById(id)
+  select.addEventListener("change", () => chooseClient(select.value))
+}
+chooseClient(document.getElementById("client").value)
 
 for (const button of document.querySelectorAll("[data-copy]")) {
   const content = document.getElementById(button.dataset.copy)

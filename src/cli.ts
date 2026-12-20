@@ -15,11 +15,15 @@ import type { LeaseEvent, LeaseView, PoolView } from "./contracts/leases.ts"
 import { defaultMcpOptions } from "./mcp/options.ts"
 import { serveMcp } from "./mcp/server.ts"
 
-const HELP = `leasehold: lease machine resources to agents, and take them back.
+const HELP = `Leasehold is a standalone MCP server for local browsers, databases and other processes.
 
-  leasehold mcp --tend                 use the existing Tend daemon only (LEASEHOLD_TEND_SOCKET overrides its path)
+  leasehold mcp                        connect an agent over stdio
+  leasehold pools                      show available pools and queue sizes
+  leasehold lease chrome headless      borrow a browser from the built-in pool
+
+Clients share a local daemon that starts on demand.
+
   leasehold mcp [--pools a,b] [--holder ID] [--holder-pid N] [--wait-ms N] [--prefix P] [--admin]
-                                       MCP server over stdio (one per agent; shares the daemon)
   leasehold daemon                     run the machine's daemon in the foreground
   leasehold lease POOL [VARIANT] [--env-file F] [--keep] [--wait-ms N] [--holder ID] [--holder-pid N] [--json]
   leasehold wait LEASE [--wait-ms N]   wait until a lease is ready or failed (exit 0 ready)
@@ -29,14 +33,19 @@ const HELP = `leasehold: lease machine resources to agents, and take them back.
   leasehold list [--all] [--pool P] [--holder ID] [--json]
   leasehold pools [--json]
   leasehold events [--follow] [--holder ID]
-  leasehold guard [--command CMD]      refuse a direct launch: reads a PreToolUse hook on stdin
+  leasehold guard [--command CMD]      check a command or a PreToolUse hook on stdin
   leasehold sweep                      kill marked processes no lease owns
-  leasehold strays [--pool P] processes started outside leasehold
+  leasehold strays [--pool P]          list processes started outside Leasehold
   leasehold config                     print the parsed config
   leasehold stop                       stop the daemon (leased resources keep running)
 
-Config: ${defaultConfigPath()} (LEASEHOLD_CONFIG). State: ${defaultHome()} (LEASEHOLD_HOME).
-Exit codes for lease/wait: 0 ready, 3 still queued or starting, 1 failed or released.`
+Configuration  ${defaultConfigPath()} (LEASEHOLD_CONFIG)
+State          ${defaultHome()} (LEASEHOLD_HOME)
+Exit codes for lease and wait are 0 for ready, 3 for pending and 1 for failed or released.
+
+Optional integration
+  leasehold mcp --tend                 require the existing Tend daemon
+  Plain mcp detects Tend at its default location. LEASEHOLD_TEND_SOCKET overrides the path.`
 
 const SHELLS = new Set([
   "sh",

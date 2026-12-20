@@ -11,14 +11,14 @@ import { hostname } from "node:os"
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 
-import { tendSocket } from "../../src/tend.ts"
-import { connect } from "../../src/client.ts"
-import { defaultConfigPath, loadConfig, type Config } from "../../src/config.ts"
-import { guardCommand, type LeaseEvent } from "../../src/engine.ts"
+import { tendSocket } from "../../src/tend/session.ts"
+import { connect } from "../../src/standalone/client.ts"
+import { defaultConfigPath, loadConfig, type Config } from "../../src/standalone/config.ts"
+import { guardCommand } from "../../src/standalone/guard.ts"
+import type { LeaseEvent } from "../../src/contracts/leases.ts"
 
 export default function leasehold(pi: ExtensionAPI) {
   const holder = process.env.LEASEHOLD_HOLDER ?? `${hostname()}:pid:${process.pid}`
-  const client = connect()
   let config: Config | null = null
   let configStamp = -1
   let stopped = false
@@ -51,6 +51,7 @@ export default function leasehold(pi: ExtensionAPI) {
   })
 
   if (tendSocket(false)) return
+  const client = connect()
 
   const follow = async (): Promise<void> => {
     let seq = 0

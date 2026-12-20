@@ -186,16 +186,18 @@ h3 { font-size: 1.45rem; letter-spacing: -.038em; font-weight: 610; }
 .step { padding-top: 42px; margin-top: 45px; border-top: 1px solid var(--line); }
 .step h3 { display: flex; align-items: center; gap: 18px; }
 .step h3 span { font: 560 1rem var(--mono); color: var(--blue); }
-.chooser { margin-top: 20px; display: inline-flex; border-radius: 7px; background: white; border: 1px solid #b7bbcd; padding: 3px; }
-.chooser button { font-weight: 560; font-size: .92rem; padding: 7px 14px; border-radius: 4px; letter-spacing: -.012em; }
-.chooser button[aria-pressed="true"] { color: white; background: var(--blue); }
+.integration { margin-top: 42px; border-top: 1px solid var(--line); }
+.integration summary { gap: 12px; font-weight: 550; }
+.integration summary span { font: 580 .77rem var(--mono); color: var(--blue-dark); text-transform: uppercase; letter-spacing: .06em; }
+.integration .split { padding-block: 6px 16px; }
+.integration .split > :first-child > p:first-child { margin-top: 0; }
 .snippet { background: var(--ink); color: #f6f7ff; box-shadow: none; }
 .snippet-head { border-bottom: 1px solid #44465b; padding-block: 13px; font-weight: 550; }
 .snippet-head button { padding-block: 3px; color: #b9cdff; }
 .snippet-head select { padding: 2px 24px 2px 0; }
 .snippet-head option { background: var(--ink); }
 .snippet :focus-visible { outline-color: white; }
-#file { font: .88rem var(--mono); padding: 20px 26px 0; color: #a4baff; }
+.config-file { font: .88rem var(--mono); padding: 20px 26px 0; color: #a4baff; }
 .snippet pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -205,7 +207,7 @@ h3 { font-size: 1.45rem; letter-spacing: -.038em; font-weight: 610; }
   tab-size: 2;
 }
 .snippet pre:focus-visible { outline-offset: -5px; }
-#file + pre { padding-top: 13px; }
+.config-file + pre { padding-top: 13px; }
 
 
 /* Tool reference */
@@ -231,7 +233,6 @@ footer .icon { margin-left: 4px; }
   .button.primary:hover { box-shadow: 0 4.5px 0 var(--blue-dark); background: #123fed; }
   .sim-row button:not(:disabled):hover { background: var(--blue); color: white; border-color: var(--blue); }
   .snippet-head button:hover { color: white; }
-  .chooser button[aria-pressed="false"]:hover { color: var(--blue); }
   p a:hover, .docs:hover { color: var(--blue-dark); }
 }
 .button:active { transform: translateY(2px); box-shadow: none; }
@@ -243,7 +244,7 @@ footer .icon { margin-left: 4px; }
   .clients li { gap: 6px; }
   .clients > span { font-size: .9rem; }
   .split { grid-template-columns: 39% 56%; }
-  .sim-head, .sim-foot, .snippet-head, .sim-table, .snippet pre, #file { padding-inline: 20px; }
+  .sim-head, .sim-foot, .snippet-head, .sim-table, .snippet pre, .config-file { padding-inline: 20px; }
   .sim-row { font-size: .95rem; }
 }
 @media (max-width: 840px) {
@@ -283,12 +284,15 @@ footer .icon { margin-left: 4px; }
   .split > :first-child > p:not(.eyebrow) { margin-top: 14px; }
   h2 { font-size: clamp(2rem, 8vw, 2.6rem); margin-top: 12px; }
   h3 { font-size: 1.3rem; }
-  .sim-head, .sim-foot, .snippet-head, .sim-table, .snippet pre, #file { padding-inline: 15px; }
+  .sim-head, .sim-foot, .snippet-head, .sim-table, .snippet pre, .config-file { padding-inline: 15px; }
   .sim-head h3 { gap: 6px; font-size: 1.08rem; }
   .sim-foot p, .sim-foot button { font-size: .84rem; }
   .sim-row { grid-template-columns: 1.2fr 1fr auto; font-size: .91rem; min-height: 62px; gap: 6px; }
   .state, .capacity { gap: 5px; font-size: .8rem; }
   .sim-row button { min-width: 76px; padding: 8px; font-size: .85rem; }
+  .integration { margin-top: 28px; }
+  .integration summary { gap: 8px; }
+  .integration summary span { font-size: .69rem; }
   .step { margin-top: 28px; padding-top: 28px; }
   .snippet pre { font-size: .8rem; }
   summary { font-size: .95rem; }
@@ -306,7 +310,7 @@ footer .icon { margin-left: 4px; }
   summary { font-size: .84rem; }
 }
 @media (scripting: none) {
-  .sim-foot, .chooser, .snippet-head button, #client { display: none; }
+  .sim-foot, .snippet-head button, .snippet-head select { display: none; }
   .sim-table { padding-block: 18px; }
   .snippet-head label.sr-only { position: static; width: auto; height: auto; clip-path: none; }
   .snippet-head label.sr-only::after { content: " / Claude Code"; }
