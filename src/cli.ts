@@ -117,6 +117,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
       follow: { type: "boolean" },
       admin: { type: "boolean" },
       tend: { type: "boolean" },
+      supervised: { type: "boolean" },
       pool: { type: "string" },
       pools: { type: "string" },
       holder: { type: "string" },
@@ -129,6 +130,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
   })
   if (values.tend && command !== "mcp") throw new Error("--tend is an MCP option")
   const json = values.json === true
+  if (values.supervised) throw new Error("A supervisor must use bin/leasehold mcp --supervised without other flags")
   const socket = tendSocket(values.tend === true)
   // The standalone management commands must not autostart a competing daemon.
   if (socket && command && !["mcp", "help", "--help", "-h", "config", "guard", "stop"].includes(command))

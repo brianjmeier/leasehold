@@ -204,8 +204,8 @@ the Docker and Supabase examples to an isolated development project before use.
 
 ## Embedded TypeScript API
 
-A host with its own store can import the following modules using a TypeScript
-bundler such as Bun. These imports have no process or filesystem side effects.
+For development, these pure modules are available from a TypeScript checkout.
+The MCP server only requires Node.js. It handles the process and filesystem work.
 
 - `leasehold/policy` supplies capacity, slot selection, idle policy, LRU and sweep decisions.
 - `leasehold/managed` supplies durable per-owner transitions for requesting a resource,
@@ -255,6 +255,7 @@ host integrations.
 | [mcp](src/mcp/) | Stdio framing, MCP negotiation, tool schemas, workspace and holder checks. |
 | [standalone](src/standalone/) | Configuration, HTTP client, daemon, process runner and the [engine](src/standalone/engine/). |
 | [system](src/system/) | Unix socket I/O, process liveness and atomic env file edits shared by both hosts. |
+| [supervised](src/supervised/) | Private stdio MCP worker for a host that supplies its own resource drivers. |
 | [tend](src/tend/) | One socket session, heartbeats and session-local lease IDs. The host supplies resource state. |
 
 The standalone engine admits and starts local processes. Its state

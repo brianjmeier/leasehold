@@ -2,7 +2,7 @@ import { createInterface } from "node:readline"
 import type { LeaseService } from "../contracts/leases.ts"
 import { VERSION } from "../version.ts"
 import type { McpOptions } from "./options.ts"
-import { leaseTools } from "./tools.ts"
+import { leaseTools, type Tool } from "./tools.ts"
 
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 
@@ -14,23 +14,41 @@ export const serveMcp = async (
     output: process.stdout,
   },
 ): Promise<void> => {
+  const { tools, instructions, offered } = await leaseTools(client, options)
+  return serveTools(
+    tools,
+    instructions,
+    io,
+    options.notify && client.events ? { events: client.events, holder: options.holder.id, offered } : undefined,
+  )
+}
+
+export async function serveTools(
+  tools: readonly Tool[],
+  instructions: string,
+  io: { input: NodeJS.ReadableStream; output: NodeJS.WritableStream } = {
+    input: process.stdin,
+    output: process.stdout,
+  },
+  notifications?: { events: NonNullable<LeaseService["events"]>; holder: string; offered: (pool: string) => boolean },
+) {
   const send = (message: unknown): void => {
     io.output.write(`${JSON.stringify(message)}\n`)
   }
-  const { tools, instructions, offered } = await leaseTools(client, options)
   let closed = false
   let ready = false
   let seq = 0
   const follow = async (): Promise<void> => {
-    if (!client.events) return
+    if (!notifications) return
+    const { events, holder, offered } = notifications
     try {
-      seq = (await client.events(Number.MAX_SAFE_INTEGER, options.holder.id, 0)).seq
+      seq = (await events(Number.MAX_SAFE_INTEGER, holder, 0)).seq
     } catch {
       // The daemon may not be up yet. Start from zero against our own holder.
     }
     while (!closed) {
       try {
-        const got = await client.events(seq, options.holder.id, 30_000)
+        const got = await events(seq, holder, 30_000)
         if (closed) return
         seq = got.seq
         if (ready)
@@ -51,7 +69,7 @@ export const serveMcp = async (
       }
     }
   }
-  if (options.notify) void follow()
+  if (notifications) void follow()
 
   const handle = async (message: {
     id?: string | number

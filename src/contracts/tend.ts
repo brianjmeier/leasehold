@@ -1,6 +1,6 @@
-// v1 wire contract shared by the MCP bridge and the Tend daemon.
+// Leasehold client for Tend’s scoped MCP session.
 // No runtime dependencies. Only the host chooses the owner or toolkit.
-export const LEASE_PATH = "/v1/leasehold"
+export const LEASE_PATH = "/v1/mcp"
 export const HEARTBEAT_MS = 10_000
 export const SESSION_MS = 45_000
 

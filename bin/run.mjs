@@ -13,4 +13,12 @@ if (root.includes("/node_modules/")) {
     },
   })
 }
-await import("../src/cli.ts")
+// A supervised installation can ship only the stdio worker and policy modules.
+if (process.argv.length === 4 && process.argv[2] === "mcp" && process.argv[3] === "--supervised") {
+  const home = process.env.LEASEHOLD_HOME
+  if (!home) throw new Error("A supervisor must provide a private LEASEHOLD_HOME")
+  const { runWorker } = await import("../src/supervised/worker.ts")
+  await runWorker(home)
+} else {
+  await import("../src/cli.ts")
+}

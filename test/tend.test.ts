@@ -36,17 +36,26 @@ for (const attached of [true, false])
       writeFileSync(join(home, "credentials/leasehold"), "local-bridge")
       const actions: string[] = []
       const server = createServer(async (req, res) => {
-        assert.equal(req.url, "/v1/leasehold")
+        assert.equal(req.url, "/v1/mcp")
         let text = ""
         for await (const chunk of req) text += chunk
-        const input = JSON.parse(text)
+        const { id, method, params } = JSON.parse(text)
+        assert.equal(params._meta["leasehold.dev/session"], true)
+        const input = { ...params.arguments, action: method === "initialize" ? "open" : params.name }
         actions.push(input.action)
         assert.equal(
           req.headers.authorization,
           "Bearer " + (attached ? "native" : input.action === "open" ? "local-bridge" : "session"),
         )
         assert.equal(input.owner, undefined)
-        const send = (data: unknown) => res.end(JSON.stringify(data))
+        const send = (data: unknown) =>
+          res.end(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id,
+              result: input.action === "open" ? { _meta: data } : { structuredContent: data },
+            }),
+          )
         if (input.action === "open")
           return send({
             attached,

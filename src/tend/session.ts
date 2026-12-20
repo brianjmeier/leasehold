@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
@@ -31,7 +32,33 @@ export async function openSession(socket: string, pid: number | null) {
     }
   }
   let token = native || bootstrap()
-  const rpc = (command: Request) => once<unknown>(socket, "POST", LEASE_PATH, command, 60_000, token)
+  let sequence = 0
+  const rpc = async (command: Request) => {
+    const { action, ...args } = command
+    const init = action === "open"
+    const method = init ? "initialize" : action === "heartbeat" ? "ping" : "tools/call"
+    const id = ++sequence
+    const params = {
+      _meta: { "leasehold.dev/session": true },
+      ...(init
+        ? {
+            protocolVersion: "2025-06-18",
+            clientInfo: { name: "leasehold", version: "1" },
+            capabilities: {},
+            roots: [{ uri: pathToFileURL(command.workspace).href }],
+          }
+        : method === "tools/call"
+          ? { name: action, arguments: args }
+          : {}),
+    }
+    const reply = await once<{
+      id: number
+      result?: { _meta?: unknown; structuredContent?: unknown }
+      error?: { message: string }
+    }>(socket, "POST", LEASE_PATH, { jsonrpc: "2.0", id, method, params }, 60_000, token)
+    if (reply.id !== id || !reply.result) throw new Error(reply.error?.message ?? "Invalid Tend MCP response")
+    return init ? reply.result._meta : reply.result.structuredContent
+  }
   const opened = readSession(
     await rpc({
       action: "open",

@@ -12,9 +12,10 @@ const allowed: Record<string, string[]> = {
   system: ["node"],
   mcp: ["node", "contracts", "version.ts"],
   tend: ["node", "contracts", "system"],
+  supervised: ["node", "contracts", "core", "mcp"],
   standalone: ["node", "contracts", "core", "system", "version.ts"],
   "version.ts": [],
-  "cli.ts": ["node", "contracts", "mcp", "standalone", "tend"],
+  "cli.ts": ["node", "contracts", "mcp", "standalone", "supervised", "tend"],
 }
 
 test("embedded code stays pure and the two hosts cannot reach each other", () => {

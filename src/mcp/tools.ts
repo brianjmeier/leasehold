@@ -4,7 +4,7 @@ import type { LeaseService, LeaseView, PoolInfo } from "../contracts/leases.ts"
 import type { McpOptions } from "./options.ts"
 
 type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json }
-type Tool = {
+export type Tool = {
   readonly name: string
   readonly description: string
   readonly inputSchema: Json
