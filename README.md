@@ -71,9 +71,9 @@ call `lease_wait` with the returned ID.
 ## How pools work
 
 ```text
-Claude Code ── leasehold mcp ──┐                         ┌── Chrome
-Codex ──────── leasehold mcp ──┼── Leasehold daemon ────┼── PostgreSQL
-OpenCode ───── leasehold mcp ──┘                         └── Your service
+Claude Code ── leasehold mcp ──┐                      ┌── Chrome
+Codex ──────── leasehold mcp ──┼── Leasehold daemon ──┼── Supabase (PostgreSQL)
+OpenCode ───── leasehold mcp ──┘                      └── Dev server
 ```
 
 ## Built-in resources
