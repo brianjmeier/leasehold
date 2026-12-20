@@ -1,4 +1,4 @@
-Portions of the managed lease policy and browser defaults derive from [Tend](https://github.com/brianjmeier/tend/tree/59d2285c90bd9955800b486ded60555315b85f26).
+Portions of the managed lease policy, browser defaults, Supabase driver and tests derive from [Tend](https://github.com/brianjmeier/tend/tree/59d2285c90bd9955800b486ded60555315b85f26).
 
 MIT License
 
@@ -21,3 +21,10 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## TOML parser
+
+The Supabase driver includes the unmodified CommonJS build of
+[smol-toml 1.9.1](https://www.npmjs.com/package/smol-toml/v/1.9.1)
+from the npm tarball (`dist/index.cjs`). Its [BSD license](src/drivers/vendor/LICENSE.smol-toml)
+is distributed alongside it so a direct checkout needs no package installation.

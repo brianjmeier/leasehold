@@ -12,8 +12,9 @@ const allowed: Record<string, string[]> = {
   system: ["node"],
   mcp: ["node", "contracts", "version.ts"],
   tend: ["node", "contracts", "system"],
-  supervised: ["node", "contracts", "core", "mcp"],
-  standalone: ["node", "contracts", "core", "system", "version.ts"],
+  supervised: ["node", "contracts", "core", "mcp", "standalone", "system"],
+  drivers: ["node", "system", "contracts", "core"],
+  standalone: ["node", "drivers", "contracts", "core", "system", "version.ts"],
   "version.ts": [],
   "cli.ts": ["node", "contracts", "mcp", "standalone", "supervised", "tend"],
 }

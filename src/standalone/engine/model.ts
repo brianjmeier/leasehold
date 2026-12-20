@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto"
 import { resolve } from "node:path"
-import type { Asked, Holder, LeaseEvent, LeaseState } from "../../contracts/leases.ts"
+import type { Launch, Asked, Holder, LeaseEvent, LeaseState } from "../../contracts/leases.ts"
 import type { Variant } from "../config.ts"
 
 export type Lease = {
+  readonly launch?: Launch
   readonly id: string
   readonly pool: string
   readonly variant: string
@@ -23,6 +24,12 @@ export type Lease = {
 export type InstanceState = "starting" | "ready" | "stopping" | "stopped" | "failed"
 
 export type Instance = {
+  readonly leaseId?: string
+  readonly driver?: "chrome" | "supabase" | "server"
+  readonly launch?: Launch
+  checkout?: { envFile: string | null; seeded: readonly string[] | null }
+  cleanupAt?: number
+  cleanupTries?: number
   readonly id: string
   readonly pool: string
   readonly variant: string
@@ -49,7 +56,12 @@ export type State = {
 }
 
 export type Started =
-  | { readonly kind: "started"; readonly pgid: number; readonly boot: string }
+  | {
+      readonly kind: "started"
+      readonly pgid: number | null
+      readonly boot: string
+      readonly outputs?: Record<string, string>
+    }
   | { readonly kind: "failed"; readonly why: string }
 
 export type Vars = Readonly<Record<string, string>>
@@ -62,10 +74,10 @@ export interface Runner {
   freePort(): Promise<number>
   // Starts the variant and waits until its ready check passes, or fails.
   start(instance: Instance, variant: Variant, vars: Vars): Promise<Started>
-  stop(instance: Instance, variant: Variant, vars: Vars): Promise<void>
+  stop(instance: Instance, variant: Variant, vars: Vars, keep?: boolean): Promise<void>
   alive(instance: Instance): boolean
   // A fingerprint of current use: a change, or a number above 0, counts as use.
-  activity(variant: Variant, vars: Vars): Promise<string | null>
+  activity(variant: Variant, vars: Vars, instance?: Instance): Promise<string | null>
   memoryMb(instance: Instance): Promise<number | null>
   // Instance ids carried by processes on this machine, with their process groups.
   marked(): Promise<ReadonlyMap<string, readonly number[]>>
@@ -98,7 +110,8 @@ export function varsOf(instance: Instance, lease: Lease | null): Record<string, 
     pool: instance.pool,
     variant: instance.variant,
     instance: instance.id,
-    lease: lease?.id ?? instance.id,
+    lease: lease?.id ?? instance.leaseId ?? instance.id,
+    workspace: instance.launch?.workspace ?? instance.workdir,
     port: String(instance.port),
     slot: String(instance.slot),
     workdir: instance.workdir,

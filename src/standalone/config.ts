@@ -7,7 +7,9 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 
 export type ReadyCheck =
-  { readonly http: string; readonly status?: number } | { readonly tcp: string } | { readonly command: string }
+  | { readonly http: string; readonly status?: number }
+  | { readonly tcp: string }
+  | { readonly command: string }
 
 export type Activity = { readonly cdp: string } | { readonly command: string }
 
@@ -41,6 +43,11 @@ export type Contention = {
 }
 
 export type Pool = {
+  readonly driver?: "chrome" | "supabase" | "server"
+  readonly checkout?: unknown
+  readonly command?: string
+  readonly readyPath?: string
+  readonly executable?: string
   readonly name: string
   readonly description: string
   // dedicated: one instance per lease. shared: leases of a variant share one instance.
@@ -152,6 +159,18 @@ const poolOf = (name: string, raw: unknown): Pool => {
   const where = `pools.${name}`
   if (!/^[a-z][a-z0-9_-]*$/.test(name)) fail(where, "name must be lowercase letters, digits, - or _")
   if (!isRaw(raw)) return fail(where, "must be an object")
+  if (raw.driver !== undefined && !["chrome", "supabase", "server"].includes(String(raw.driver)))
+    return fail(where, "unknown resource driver")
+  if (
+    raw.driver === "supabase" &&
+    (name !== "supabase" ||
+      raw.mode !== "dedicated" ||
+      raw.idlePolicy !== "stop" ||
+      raw.basePort !== 35000 ||
+      raw.portStride !== 100 ||
+      raw.slots !== 100)
+  )
+    return fail(where, "the built-in supabase driver needs its dedicated port range and stop policy")
   const variantsRaw = raw.variants
   if (!isRaw(variantsRaw) || Object.keys(variantsRaw).length === 0)
     return fail(`${where}.variants`, "must name at least one variant")
@@ -208,6 +227,11 @@ const poolOf = (name: string, raw: unknown): Pool => {
     raw.maxMemoryMb === undefined || raw.maxMemoryMb === null ? null : num(raw, "maxMemoryMb", where, 0, 1)
   return {
     name,
+    driver: raw.driver as Pool["driver"],
+    checkout: raw.checkout,
+    command: optStr(raw, "command", where) ?? undefined,
+    readyPath: optStr(raw, "readyPath", where) ?? undefined,
+    executable: optStr(raw, "executable", where) ?? undefined,
     description: str(raw, "description", where, ""),
     mode: mode as "dedicated" | "shared",
     maxRunning: num(raw, "maxRunning", where, 4, 1),
@@ -231,6 +255,7 @@ const poolOf = (name: string, raw: unknown): Pool => {
 // the same name replaces it whole; `"chrome": null` removes it.
 export const BUILTIN_POOLS: Readonly<Record<string, unknown>> = {
   chrome: {
+    driver: "chrome",
     description:
       "Chrome/Chromium for browser automation over CDP (Playwright connectOverCDP, puppeteer.connect, agent-browser --cdp).",
     mode: "dedicated",
@@ -264,6 +289,38 @@ export const BUILTIN_POOLS: Readonly<Record<string, unknown>> = {
     },
     strays: "(chrome|chromium)[^ ]*\\s.*--remote-debugging-port",
   },
+  supabase: {
+    driver: "supabase",
+    description: "A private Supabase project from this workspace. Release deletes its data.",
+    mode: "dedicated",
+    idlePolicy: "stop",
+    maxRunning: 8,
+    idleMs: 2 * 60 * MINUTE,
+    basePort: 35000,
+    portStride: 100,
+    slots: 100,
+    variants: Object.fromEntries(
+      ["db", "auth", "full"].map((needs) => [
+        needs,
+        {
+          start: ["supabase", "start"],
+          readyTimeoutMs: 900000,
+          readyMessage: "Private Supabase {variant} database is ready. Use DATABASE_URL from the lease outputs.",
+        },
+      ]),
+    ),
+  },
+  server: {
+    driver: "server",
+    description: "Workspace development server. Set the trusted server command in Leasehold configuration.",
+    maxRunning: 4,
+    basePort: 14000,
+    slots: 32,
+    maxMemoryMb: 2048,
+    variants: {
+      dev: { start: ["sh", "-c", "exit 1"], outputs: { URL: "http://127.0.0.1:{port}" }, readyTimeoutMs: 30000 },
+    },
+  },
 }
 
 export const defaultHome = (): string =>
@@ -280,6 +337,8 @@ export const parseConfig = (raw: unknown, home: string): Config => {
   const merged: Raw = top.builtins === false ? {} : { ...BUILTIN_POOLS }
   for (const [name, value] of Object.entries(poolsRaw as Raw)) {
     if (value === null) delete merged[name]
+    else if (isRaw(value) && !Object.hasOwn(value, "variants") && isRaw(merged[name]))
+      merged[name] = { ...merged[name], ...value }
     else merged[name] = value
   }
   return {

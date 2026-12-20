@@ -1,43 +1,11 @@
-// One daemon per machine owns the pools. Agents reach it through the MCP server, the CLI,
-// or this HTTP API on a unix socket.
-import { DatabaseSync } from "node:sqlite"
-import {
-  chmodSync,
-  lstatSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs"
+import { chmodSync, lstatSync, existsSync, unlinkSync } from "node:fs"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
-import { join } from "node:path"
-
 import { loadConfig, socketPath, type Config } from "./config.ts"
-import { emptyState, Engine, guardCommand, LeaseError, type Runner, type State } from "./engine/index.ts"
-import { strays, systemRunner } from "./runner.ts"
-
+import { guardCommand, LeaseError, type Engine, type Runner } from "./engine/index.ts"
+import { strays } from "./runner.ts"
+import { AlreadyRunning, openPools, localService } from "./runtime.ts"
 import { VERSION } from "../version.ts"
-
-const readState = (path: string): State => {
-  if (!existsSync(path)) return emptyState()
-  try {
-    const raw = JSON.parse(readFileSync(path, "utf8")) as State
-    return { leases: raw.leases ?? {}, instances: raw.instances ?? {}, seq: raw.seq ?? 0, events: raw.events ?? [] }
-  } catch {
-    renameSync(path, `${path}.unreadable-${Date.now()}`)
-    return emptyState()
-  }
-}
-
-const writeState = (path: string, state: State): void => {
-  const temp = `${path}.tmp`
-  writeFileSync(temp, JSON.stringify(state), { mode: 0o600 })
-  renameSync(temp, path)
-}
-
-export class AlreadyRunning extends Error {}
+export { AlreadyRunning } from "./runtime.ts"
 
 class HttpError extends Error {
   readonly status: number
@@ -81,38 +49,18 @@ export const startDaemon = async (
   opts: { readonly config?: Config; readonly runner?: Runner; readonly socket?: string } = {},
 ): Promise<Daemon> => {
   const config = opts.config ?? loadConfig()
-  mkdirSync(config.home, { recursive: true, mode: 0o700 })
-  // Acquire the OS-backed lock before reading or recovering any state.
-  // An uncommitted exclusive transaction is released even after SIGKILL.
-  const lock = new DatabaseSync(join(config.home, "daemon.lock"))
+  const pools = await openPools(config, opts.runner)
   try {
-    lock.exec("BEGIN EXCLUSIVE")
+    return await serve(pools, opts.socket ?? socketPath(config.home))
   } catch (error) {
-    lock.close()
-    if ((error as { errcode?: number }).errcode === 5) throw new AlreadyRunning("leasehold is already running here")
-    throw error
-  }
-  try {
-    return await serve(config, opts, () => lock.close())
-  } catch (error) {
-    lock.close()
+    await pools.close()
     throw error
   }
 }
-
-const serve = async (
-  config: Config,
-  opts: { readonly runner?: Runner; readonly socket?: string },
-  unlock: () => void,
-): Promise<Daemon> => {
-  const statePath = join(config.home, "state.json")
-  const socket = opts.socket ?? socketPath(config.home)
-  const runner = opts.runner ?? systemRunner()
-  const engine = new Engine(config, readState(statePath), runner, (state) => writeState(statePath, state))
-
-  const marked = Object.keys(engine.state.instances).length
-    ? await runner.marked()
-    : new Map<string, readonly number[]>()
+const serve = async (pools: Awaited<ReturnType<typeof openPools>>, socket: string): Promise<Daemon> => {
+  const { engine } = pools
+  const { config } = engine
+  const service = localService(engine)
   const route = async (req: IncomingMessage, signal: AbortSignal): Promise<unknown> => {
     const url = new URL(req.url ?? "/", "http://leasehold")
     const parts = url.pathname.split("/").filter((one) => one !== "")
@@ -125,11 +73,17 @@ const serve = async (
       return { ok: true, pid: process.pid, version: VERSION, home: config.home, pools: Object.keys(config.pools) }
     if (method === "GET" && parts[0] === "pools") return engine.pools()
     if (parts[0] === "leases" && parts.length === 1) {
-      if (method === "GET") return engine.list({ holder: q("holder"), pool: q("pool"), all: q("all") === "1" })
+      if (method === "GET")
+        return Promise.all(
+          engine
+            .list({ holder: q("holder"), pool: q("pool"), all: q("all") === "1" })
+            .map((v) => engine.verified(engine.lease(v.id))),
+        )
       if (method === "POST") {
         const input = await body(req)
-        return engine.ask({
+        return service.ask({
           pool: optString(input.pool, "pool") ?? "",
+          launch: { workspace: optString(input.workspace, "workspace") ?? process.cwd() },
           variant: optString(input.variant, "variant"),
           holder: holderOf(input.holder),
           envFile: optString(input.envFile, "envFile"),
@@ -139,8 +93,11 @@ const serve = async (
     }
     if (parts[0] === "leases" && parts[1] !== undefined) {
       const id = parts[1]
-      if (method === "GET" && parts.length === 2) return engine.view(engine.lease(id))
-      if (method === "GET" && parts[2] === "wait") return engine.waitSettled(id, ms("timeoutMs", 60_000), signal)
+      if (method === "GET" && parts.length === 2) return engine.verified(engine.lease(id))
+      if (method === "GET" && parts[2] === "wait") {
+        await engine.waitSettled(id, ms("timeoutMs", 60_000), signal)
+        return engine.verified(engine.lease(id))
+      }
       if (method === "POST" && parts[2] === "using") return engine.using(id)
       if (method === "POST" && parts[2] === "keep") return engine.keep(id, (await body(req)).keep !== false)
       if (method === "POST" && parts[2] === "release")
@@ -210,33 +167,17 @@ const serve = async (
   })
   try {
     chmodSync(socket, 0o600)
-    engine.recover(marked)
   } catch (error) {
     server.close()
     throw error
   }
 
-  let running: Promise<void> | undefined
-  const timer = setInterval(() => {
-    running ??= engine
-      .tick()
-      .catch((error: unknown) => {
-        process.stderr.write("tick: " + String(error) + "\n")
-      })
-      .finally(() => {
-        running = undefined
-      })
-  }, config.tickMs)
-  timer.unref()
-
   async function shutdown() {
-    clearInterval(timer)
     const stopped = new Promise<void>((resolve) => server.close(() => resolve()))
     server.closeAllConnections()
-    await Promise.all([stopped, running])
+    await stopped
     await Promise.allSettled([...requests])
-    await engine.drain()
-    unlock()
+    await pools.close()
   }
   let closing: Promise<void> | undefined
   const close = () => (closing ??= shutdown())

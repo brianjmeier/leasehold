@@ -31,11 +31,14 @@ export class Views {
       lease.state === "queued" ? this.queue(lease.pool).findIndex((one) => one.id === lease.id) + 1 : null
     const idleLeftMs =
       lease.state === "ready" && !lease.keep && pool !== undefined
-        ? Math.max(0, lease.usedAt + pool.idleMs - now)
+        ? Math.max(0, lease.usedAt + (lease.launch?.idleMs ?? pool.idleMs) - now)
         : null
     const outputs = lease.state === "ready" && instance !== null ? instance.outputs : null
     return {
       id: lease.id,
+      ...(lease.launch?.label ? { label: lease.launch.label } : {}),
+      ...(outputs && instance?.driver === "chrome" ? { profileDir: instance.workdir + "/profile" } : {}),
+      ...(outputs && instance?.checkout ? { checkout: instance.checkout } : {}),
       pool: lease.pool,
       variant: lease.variant,
       state: lease.state,

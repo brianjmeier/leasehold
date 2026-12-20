@@ -31,6 +31,7 @@ export async function serveTools(
     output: process.stdout,
   },
   notifications?: { events: NonNullable<LeaseService["events"]>; holder: string; offered: (pool: string) => boolean },
+  toolsFor?: (meta: unknown) => Promise<readonly Tool[]>,
 ) {
   const send = (message: unknown): void => {
     io.output.write(`${JSON.stringify(message)}\n`)
@@ -94,7 +95,8 @@ export async function serveTools(
       } else if (method === "ping" || method === "logging/setLevel") reply({})
       else if (method === "tools/list") reply({ tools: tools.map(({ call: _call, ...tool }) => tool) })
       else if (method === "tools/call") {
-        const tool = tools.find((one) => one.name === params?.name)
+        const allowed = toolsFor ? await toolsFor(params?._meta) : tools
+        const tool = allowed.find((one) => one.name === params?.name)
         if (tool === undefined)
           return send({ jsonrpc: "2.0", id, error: { code: -32602, message: `no tool ${String(params?.name)}` } })
         try {

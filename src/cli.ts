@@ -196,6 +196,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
         variant: variant ?? null,
         envFile: values["env-file"] ? resolve(values["env-file"]) : null,
         holder: holderFrom(values),
+        workspace: process.env.LEASEHOLD_WORKSPACE || process.cwd(),
         ...(values.keep === true ? { keep: true } : {}),
       })
       if ((view.state === "queued" || view.state === "starting") && waitMs > 0)

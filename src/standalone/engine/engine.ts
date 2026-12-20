@@ -1,3 +1,5 @@
+import { isMissing, stopStack, activity, checkStack } from "../../drivers/supabase/index.ts"
+import { chromeSocket } from "../../drivers/index.ts"
 import { placement } from "./placement.ts"
 import { orphanSweep } from "./sweep.ts"
 import { randomBytes } from "node:crypto"
@@ -21,6 +23,9 @@ import {
 } from "./model.ts"
 import { duration, Views } from "./views.ts"
 
+const database = (i: Instance): i is Instance & { leaseId: string; launch: NonNullable<Instance["launch"]> } =>
+  i.driver === "supabase" && !!i.leaseId && !!i.launch
+
 const DAY = 24 * 3_600_000
 const mint = (prefix: string): string => `${prefix}-${randomBytes(4).toString("hex")}`
 
@@ -29,6 +34,12 @@ export class Engine {
   private readonly views: Views
   private readonly journal: Journal
   private readonly sweepOrphans: () => Promise<readonly string[]>
+  private readonly limits = new Map<string, number>()
+  limit(pool: string, limit: number) {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > this.pool(pool).slots)
+      throw new LeaseError("Invalid pool limit")
+    this.limits.set(pool, limit)
+  }
   private lastSweep = 0
   private ticking = false
 
@@ -85,6 +96,38 @@ export class Engine {
   instanceOf(lease: Lease) {
     return this.views.instanceOf(lease)
   }
+  async verified(lease: Lease): Promise<LeaseView> {
+    const instance = this.instanceOf(lease)
+    if (lease.state === "ready" && instance?.state === "ready") {
+      try {
+        if (database(instance)) {
+          const details = await checkStack(instance)
+          if (details.dbUrl !== instance.outputs.DATABASE_URL) throw new LeaseError("Supabase login changed")
+        } else if (instance.driver === "chrome") {
+          if (!this.runner.alive(instance) || (await chromeSocket(instance.port)) !== instance.outputs.CDP_WS_ENDPOINT)
+            throw new LeaseError("Chrome debugger changed")
+        }
+      } catch {
+        if (lease.state !== "ready" || lease.instance !== instance.id) return this.view(lease)
+        if (database(instance) && (await isMissing(instance)) && instance.state === "ready") {
+          this.end(
+            lease,
+            "stopped",
+            "The database stopped. Do not use the saved address. Ask again to resume.",
+            "failed",
+          )
+          instance.state = "stopped"
+          instance.outputs = {}
+          this.admitAll()
+          this.changed()
+          return this.view(lease)
+        }
+        const reason = "Cannot verify this connection. Do not use the saved address. Retry held."
+        return { ...this.view(lease), state: "failed", reason, message: reason, outputs: null, port: null }
+      }
+    }
+    return this.view(lease)
+  }
   view(lease: Lease) {
     return this.views.view(lease)
   }
@@ -128,9 +171,22 @@ export class Engine {
         `pool ${pool.name} has no variant ${variant}; it has ${Object.keys(pool.variants).join(", ")}`,
       )
     if (ask.holder.id.trim() === "") throw new LeaseError("a lease needs a holder id")
-    const held = Object.values(this.state.leases).find(
+    if (pool.driver === "supabase" && !ask.launch?.digest)
+      throw new LeaseError("Supabase requires a verified workspace")
+    let held = Object.values(this.state.leases).find(
       (one) => isActive(one) && one.holder.id === ask.holder.id && one.pool === pool.name && one.variant === variant,
     )
+    if (
+      held &&
+      (held.launch?.digest !== ask.launch?.digest ||
+        (pool.driver === "server" &&
+          (held.launch?.workspace !== ask.launch?.workspace || held.launch?.command !== ask.launch?.command)))
+    ) {
+      if (held.launch?.workspace !== ask.launch?.workspace)
+        throw new LeaseError("Release this lease before changing its workspace")
+      this.release(held.id, "the workspace inputs changed")
+      held = undefined
+    }
     if (held !== undefined) {
       if (ask.envFile != null && held.envFile !== ask.envFile)
         throw new LeaseError("release the current lease before choosing another env file")
@@ -140,6 +196,7 @@ export class Engine {
     const now = this.runner.now()
     const lease: Lease = {
       id: mint("l"),
+      launch: ask.launch,
       pool: pool.name,
       variant,
       holder: ask.holder,
@@ -223,7 +280,10 @@ export class Engine {
     if (lease.envFile !== null) this.background(this.runner.clearEnv(lease.envFile, lease.id))
     // A running writer must exit before its data directory can be removed.
     if (state !== "stopped" && this.keepsDir(lease) && (instance === null || instance.state === "stopped")) {
-      this.background(this.runner.removeDir(this.leaseDir(lease)))
+      if (instance && database(instance)) {
+        instance.state = "stopping"
+        this.background(this.takeDown(instance, this.config.pools[lease.pool]?.variants[lease.variant] ?? null))
+      } else this.background(this.runner.removeDir(this.leaseDir(lease)))
     }
     this.emit(lease, kind)
   }
@@ -264,7 +324,7 @@ export class Engine {
         )
       )
         return
-      if (!hasCapacity(this.views.running(pool.name), 0, pool.maxRunning)) return
+      if (!hasCapacity(this.views.running(pool.name), 0, this.limits.get(pool.name) ?? pool.maxRunning)) return
       const slot = this.placement.freeSlots(pool)[0]
       if (slot === undefined) return
       this.launch(pool, lease, slot)
@@ -310,6 +370,9 @@ export class Engine {
     const keepsDir = this.keepsDir(lease)
     const instance: Instance = {
       id,
+      leaseId: lease.id,
+      launch: lease.launch,
+      driver: pool.driver,
       pool: pool.name,
       variant: lease.variant,
       slot,
@@ -343,13 +406,17 @@ export class Engine {
       instance.state = "failed"
       instance.reason = started.why
       for (const lease of leases) this.end(lease, "failed", started.why, "failed")
-      this.background(this.runner.removeDir(instance.workdir))
+      if (database(instance)) this.background(this.takeDown(instance, variant))
+      else this.background(this.runner.removeDir(instance.workdir))
     } else {
       instance.pgid = started.pgid
       instance.boot = started.boot
       instance.state = "ready"
       const vars = varsOf(instance, null)
-      instance.outputs = Object.fromEntries(Object.entries(variant.outputs).map(([k, v]) => [k, fill(v, vars)]))
+      instance.outputs = {
+        ...Object.fromEntries(Object.entries(variant.outputs).map(([k, v]) => [k, fill(v, vars)])),
+        ...started.outputs,
+      }
       const now = this.runner.now()
       for (const lease of leases) {
         lease.state = "ready"
@@ -400,6 +467,28 @@ export class Engine {
       instance.state = "stopping"
       instance.reason = reason
     }
+    if (database(instance)) {
+      instance.state = "stopping"
+      try {
+        const owner = this.state.leases[instance.leaseId]
+        const keep = !!owner && isActive(owner)
+        await stopStack(instance, keep)
+        if (keep && !isActive(owner)) await stopStack(instance, false)
+        if (!owner || !isActive(owner)) await this.runner.removeDir(instance.workdir)
+        instance.state = "stopped"
+        instance.outputs = {}
+        instance.cleanupAt = undefined
+        this.prune()
+        this.admitAll()
+      } catch (error) {
+        // Keep the slot and project metadata until Docker confirms cleanup.
+        instance.cleanupTries = (instance.cleanupTries ?? 0) + 1
+        instance.cleanupAt = this.runner.now() + Math.min(60000, 1000 * 2 ** Math.min(6, instance.cleanupTries))
+        process.stderr.write("leasehold: retrying Supabase cleanup: " + String(error) + "\n")
+      }
+      this.changed()
+      return
+    }
     try {
       if (variant !== null) await this.runner.stop(instance, variant, varsOf(instance, null))
       else if (instance.pgid !== null) this.runner.killGroups([instance.pgid])
@@ -440,6 +529,17 @@ export class Engine {
     for (const instance of Object.values(this.state.instances)) {
       // Process group IDs can be recycled even during one boot. Verify an inherited
       // marker before adopting a group or sending it any signal from saved state.
+      if (database(instance)) {
+        if (instance.state === "stopping") instance.cleanupAt = this.runner.now()
+        if (instance.state === "starting") {
+          instance.state = "stopped"
+          for (const lease of this.leasesOn(instance)) {
+            lease.state = "queued"
+            lease.instance = null
+          }
+        }
+        continue
+      }
       const groups = marked.get(instance.id) ?? []
       const owned = instance.boot === boot && instance.pgid !== null && groups.includes(instance.pgid)
       if (instance.state === "starting") {
@@ -487,6 +587,15 @@ export class Engine {
   private async beat(): Promise<void> {
     const now = this.runner.now()
     for (const instance of Object.values(this.state.instances)) {
+      if (
+        database(instance) &&
+        instance.state === "stopping" &&
+        instance.cleanupAt !== undefined &&
+        instance.cleanupAt <= now
+      ) {
+        instance.cleanupAt = undefined
+        this.background(this.takeDown(instance, null))
+      }
       if (instance.state !== "ready") continue
       const pool = this.config.pools[instance.pool]
       const variant = pool?.variants[instance.variant]
@@ -495,18 +604,41 @@ export class Engine {
         this.background(this.takeDown(instance, null))
         continue
       }
+      if (database(instance)) {
+        const seen = await activity(instance, instance.outputs.DATABASE_URL!).catch(() => null)
+        if (instance.state !== "ready") continue
+        if (seen === null) {
+          if ((await isMissing(instance)) && instance.state === "ready") {
+            for (const lease of this.leasesOn(instance))
+              this.end(
+                lease,
+                "stopped",
+                "Database stopped. Do not use the saved address. Ask again to resume.",
+                "failed",
+              )
+            instance.state = "stopped"
+            instance.outputs = {}
+          }
+          continue
+        }
+        if (seen === "1" || (instance.activity !== null && seen !== instance.activity))
+          for (const lease of this.leasesOn(instance)) lease.usedAt = Math.max(now, lease.usedAt)
+        instance.activity = seen
+        continue
+      }
       if (!this.runner.alive(instance)) {
         this.lost(instance, "it exited on its own")
         this.background(this.takeDown(instance, variant))
         continue
       }
-      if (pool.maxMemoryMb !== null) {
+      const maxMemoryMb = instance.launch?.memoryMb ?? pool.maxMemoryMb
+      if (maxMemoryMb !== null) {
         const used = await this.runner.memoryMb(instance)
         if (instance.state !== "ready") continue
-        if (used !== null && used > pool.maxMemoryMb) {
+        if (used !== null && used > maxMemoryMb) {
           this.lost(
             instance,
-            `it used ${Math.round(used)} MB, over the ${pool.name} pool's ${pool.maxMemoryMb} MB cap, so it was stopped to protect the machine`,
+            `it used ${Math.round(used)} MB, over the ${pool.name} pool's ${maxMemoryMb} MB cap, so it was stopped to protect the machine`,
             "killed",
           )
           this.background(this.takeDown(instance, variant))
@@ -538,7 +670,7 @@ export class Engine {
       else if (pool === undefined) this.end(lease, "failed", "its pool is no longer in the config", "failed")
       else if (
         lease.state === "ready" &&
-        idleAction(pool.idlePolicy, lease.keep, now - lease.usedAt, pool.idleMs) !== null
+        idleAction(pool.idlePolicy, lease.keep, now - lease.usedAt, lease.launch?.idleMs ?? pool.idleMs) !== null
       ) {
         const why = `unused for ${duration(now - lease.usedAt)}`
         if (this.keepsDir(lease)) this.end(lease, "stopped", why, "stopped")
@@ -566,7 +698,7 @@ export class Engine {
       const ready = Object.values(this.state.leases).filter((one) => one.pool === pool.name && one.state === "ready")
       for (const one of ready) if (one.asked?.for !== waiter?.id) one.asked = null
       const open = ready.filter((one) => one.asked !== null)
-      if (waiter === undefined || this.views.running(pool.name) < pool.maxRunning) {
+      if (waiter === undefined || this.views.running(pool.name) < (this.limits.get(pool.name) ?? pool.maxRunning)) {
         for (const one of open) one.asked = null
         continue
       }

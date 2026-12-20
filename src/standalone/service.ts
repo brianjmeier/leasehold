@@ -6,7 +6,8 @@ export function standaloneService(client: Client): LeaseService {
   const path = (id: string) => "/leases/" + encodeURIComponent(id)
   return {
     pools: () => client.call("GET", "/pools"),
-    ask: (input) => client.call("POST", "/leases", input),
+    ask: (input) =>
+      client.call("POST", "/leases", { ...input, workspace: process.env.LEASEHOLD_WORKSPACE || process.cwd() }),
     list: (holder) =>
       client.call("GET", holder === undefined ? "/leases" : "/leases?holder=" + encodeURIComponent(holder)),
     get: (id) => client.call("GET", path(id)),

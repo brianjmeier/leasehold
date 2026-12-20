@@ -26,7 +26,20 @@ export type LeaseEvent = {
   readonly message: string
 }
 
+// Supplied by the launching client, never accepted as agent tool arguments.
+export type Launch = {
+  readonly workspace: string
+  readonly executable?: string
+  readonly checkout?: unknown
+  readonly command?: string
+  readonly readyPath?: string
+  readonly label?: string
+  readonly memoryMb?: number
+  readonly idleMs?: number
+  readonly digest?: string
+}
 export type LeaseAsk = {
+  readonly launch?: Launch
   readonly pool: string
   readonly variant?: string | null
   readonly holder: Holder
@@ -35,6 +48,9 @@ export type LeaseAsk = {
 }
 
 export type LeaseView = {
+  readonly checkout?: { readonly envFile: string | null; readonly seeded: readonly string[] | null }
+  readonly label?: string
+  readonly profileDir?: string
   readonly id: string
   readonly pool: string
   readonly variant: string

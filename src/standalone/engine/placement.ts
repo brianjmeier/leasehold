@@ -1,3 +1,4 @@
+import { startStack } from "../../drivers/supabase/index.ts"
 import { availableSlots } from "../../core/policy.ts"
 import type { Pool, Variant } from "../config.ts"
 import { varsOf, RUNNING, type Instance, type Runner, type Started, type State } from "./model.ts"
@@ -42,6 +43,22 @@ export function placement(state: State, runner: Runner) {
     const variant = pool.variants[instance.variant] as Variant
     let started: Started
     try {
+      if (instance.driver === "supabase" && instance.launch && instance.leaseId) {
+        const tried = new Set<number>()
+        const stack = instance as Instance & { leaseId: string; launch: NonNullable<Instance["launch"]> }
+        const move = async () => {
+          tried.add(instance.slot)
+          const slot = freeSlots(pool, instance).find((one) => !tried.has(one))
+          if (slot === undefined) return false
+          instance.slot = slot
+          instance.port = portOf(pool, slot)
+          return true
+        }
+        const { outputs, checkout } = await startStack(stack, move)
+        instance.checkout = checkout
+        instance.port = Number(new URL(outputs.DATABASE_URL!).port)
+        return { kind: "started", boot: runner.bootId(), pgid: null, outputs }
+      }
       const busy = await placed(pool, instance)
       if (busy !== null) return { kind: "failed", why: busy }
       const vars: Record<string, string> = varsOf(instance, null)
@@ -52,7 +69,8 @@ export function placement(state: State, runner: Runner) {
       )
       for (const name of asked) {
         if (name in vars) continue
-        const found = await runner.resolve(name)
+        const found =
+          name === "chrome" && instance.launch?.executable ? instance.launch.executable : await runner.resolve(name)
         if (found !== null) vars[name] = found
       }
       const missing = [...asked].filter((name) => !(name in vars))

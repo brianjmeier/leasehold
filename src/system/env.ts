@@ -23,7 +23,7 @@ export const withBlock = (text: string, lease: string, values: Readonly<Record<s
 
 // Serialize edits to a shared env file and never replace a file we could not read.
 const edits = new Map<string, Promise<void>>()
-const editEnv = async (file: string, update: (before: string) => string): Promise<void> => {
+const editEnv = async (file: string, update: (before: string) => string, unlinkEmpty=false): Promise<void> => {
   const path = resolve(file)
   const edit = (edits.get(path) ?? Promise.resolve())
     .catch(() => {})
@@ -36,6 +36,7 @@ const editEnv = async (file: string, update: (before: string) => string): Promis
       const before = info ? await readFile(path, "utf8") : ""
       const after = update(before)
       if (before === after) return
+      if(unlinkEmpty&&after===""){await rm(path,{force:true});return}
       await mkdir(dirname(path), { recursive: true })
       const temp = path + ".leasehold-" + process.pid
       await writeFile(temp, after, { mode: info ? info.mode & 0o777 : 0o600, flag: "wx" })
@@ -62,8 +63,8 @@ export async function writeEnv(path: string, lease: string, values: Readonly<Rec
   }
 }
 
-export async function clearEnv(path: string, lease: string) {
-  await editEnv(path, (before) => withoutBlock(before, lease)).catch((err) =>
+export async function clearEnv(path: string, lease: string,unlinkEmpty=false) {
+  await editEnv(path, (before) => withoutBlock(before, lease),unlinkEmpty).catch((err) =>
     process.stderr.write("leasehold env cleanup: " + err.message + "\n"),
   )
 }

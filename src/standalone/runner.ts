@@ -1,3 +1,4 @@
+import { chromeSocket } from "../drivers/index.ts"
 import { pidAlive } from "../system/process.ts"
 import { writeEnv, clearEnv } from "../system/env.ts"
 import { CHROME_PATHS, PLAYWRIGHT_BINARIES } from "../core/chrome.ts"
@@ -145,15 +146,30 @@ export const systemRunner = (opts: { readonly bootId?: string } = {}): Runner =>
     start: async (instance, variant, vars): Promise<Started> => {
       mkdirSync(instance.workdir, { recursive: true })
       const log = openSync(join(instance.workdir, "leasehold.log"), "a")
-      const argv = variant.start.map((arg) => fill(arg, vars))
+      const server = instance.driver === "server"
+      const launch = instance.launch
+      const argv = server
+        ? [
+            "sh",
+            "-c",
+            (launch?.command ?? "")
+              .replaceAll("{{port}}", String(instance.port))
+              .replaceAll("{{workdir}}", '"$LEASEHOLD_WORKSPACE"'),
+          ]
+        : variant.start.map((arg) => fill(arg, vars))
+      const route = launch?.readyPath || "/"
+      const check = server
+        ? { http: "http://127.0.0.1:" + instance.port + (route.startsWith("/") ? route : "/" + route) }
+        : variant.ready
       const env = {
         ...process.env,
         ...Object.fromEntries(Object.entries(variant.env).map(([k, v]) => [k, fill(v, vars)])),
         [MARKER]: instance.id,
+        ...(server ? { PORT: String(instance.port), LEASEHOLD_WORKSPACE: launch?.workspace } : {}),
       }
       let exited: string | null = null
       const child = spawn(argv[0] as string, argv.slice(1), {
-        cwd: instance.workdir,
+        cwd: server ? launch?.workspace : instance.workdir,
         env,
         detached: true,
         stdio: ["ignore", log, log],
@@ -176,14 +192,25 @@ export const systemRunner = (opts: { readonly bootId?: string } = {}): Runner =>
         const last = tail.trim().split("\n").slice(-5).join("\n")
         return { kind: "failed", why: last === "" ? why : `${why}. Its last output:\n${last}` }
       }
-      if (variant.ready === null) {
+      if (check === null) {
         await sleep(POLL_MS)
         return exited === null ? { kind: "started", pgid, boot } : fail(`${argv[0]} ${exited} right away`)
       }
       const deadline = Date.now() + variant.readyTimeoutMs
       while (Date.now() < deadline) {
         if (exited !== null && !groupAlive(pgid)) return fail(`${argv[0]} ${exited} before it was ready`)
-        if (await passes(variant.ready, vars)) return { kind: "started", pgid, boot }
+        if ((await passes(check, vars)) && exited === null) {
+          if (instance.driver === "chrome") {
+            try {
+              const ws = await chromeSocket(instance.port)
+              if (exited !== null) return fail("Chrome exited while opening the debugger")
+              return { kind: "started", pgid, boot, outputs: { CDP_WS_ENDPOINT: ws } }
+            } catch (error) {
+              return fail(String(error))
+            }
+          }
+          return { kind: "started", pgid, boot }
+        }
         await sleep(POLL_MS)
       }
       return fail(`it was not ready within ${Math.round(variant.readyTimeoutMs / 1000)} s`)
