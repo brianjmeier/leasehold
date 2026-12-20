@@ -1,9 +1,13 @@
 # Share resource pools with Tend
 
-[Leasehold](../README.md) runs on its own. If you already use Tend, you can
-share its Chrome and Supabase pools with other MCP clients. Tend starts one private Leasehold worker over stdio. The worker owns
-the queues, port reservations and durable lease records. Tend supplies the
-resource drivers and applies tool grants and checkout settings.
+[Leasehold](../README.md) runs independently. With Tend running, its daemon
+supervises one Leasehold Node worker over stdio. Tend calls the same MCP tools
+as any other client. Leasehold runs the Chrome, Supabase and development
+server drivers, shares the queues and owns the private resource state.
+
+Tend supplies the authenticated owner, workspace and trusted project settings.
+A guest never inherits another agent’s seed or development command.
+The worker listens on no additional socket and exits when Tend closes stdin.
 
 ## Connect a client
 
@@ -37,7 +41,7 @@ To run an independent Leasehold installation on the same machine, set
 For a custom Tend installation set `LEASEHOLD_TEND_SOCKET` to the absolute path
 of its `daemon.sock`. For Supabase, launch from the project root or set
 `LEASEHOLD_WORKSPACE` to the directory containing `supabase/config.toml`.
-Tend needs Docker and the Supabase CLI on its machine.
+Docker and the Supabase CLI must be available on the machine running Leasehold.
 
 ```text
 Tendy ──────────────────────────────────┐
@@ -84,7 +88,7 @@ MCP disconnect triggers cleanup. After a crash the session expires in 45 seconds
 The bridge uses a dedicated local credential and needs no app credential.
 It sends MCP messages to `/v1/mcp` on Tend’s Unix socket. Use the same version
 of Leasehold as your Tend build. The private worker exits when Tend closes
-the pipe. Only Tend can access its driver tools. Do not register
+the pipe. The worker exposes the same six tools. Do not register
 `--supervised` as an agent server.
 
 ## Troubleshooting

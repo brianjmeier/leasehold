@@ -209,8 +209,8 @@ ln -s "$PWD/bin/leasehold" ~/.local/bin/leasehold</code></pre>
             <summary><span>Optional</span> Share pools with Tend</summary>
             <div class="split">
               <div>
-                <p>If you already use <a href="https://github.com/brianjmeier/tend/pull/152">a compatible Tend build</a>, Leasehold detects it at its default location. Use <code>--tend</code> to require its daemon and share its Chrome and Supabase pools.</p>
-                <p>Releasing a dedicated Tend database deletes its data. If you connect as a Tendy, releasing a lease also releases it for that Tendy.</p>
+                <p>If you already use <a href="https://github.com/brianjmeier/tend/pull/152">a compatible Tend build</a>, Leasehold detects it at its default location. Use <code>--tend</code> to require its daemon and share its Chrome, Supabase and development server pools.</p>
+                <p>Releasing a leased database deletes its data. If you connect as a Tendy, releasing a lease also releases it for that Tendy.</p>
                 <p><span id="tend-client-help">Merge this configuration into your client, then restart it.</span> <a href="https://github.com/brianjmeier/leasehold/blob/main/docs/tend.md">Tend setup guide</a></p>
               </div>
               <div class="snippet">
@@ -248,7 +248,7 @@ ln -s "$PWD/bin/leasehold" ~/.local/bin/leasehold</code></pre>
           <p class="eyebrow">MCP tools</p>
           <h2 id="tools-title">Six core tools.</h2>
           <p>Inspect a lease or change how long to hold it. Open a tool to see example arguments.</p>
-          <p>Chrome is built in. Add a database or any other long-running service with a <a href="https://github.com/brianjmeier/leasehold/blob/main/leasehold.example.json">pool configuration</a>.</p>
+          <p>Lease Chrome, a local Supabase stack, or a development server. <a href="https://github.com/brianjmeier/leasehold#built-in-resources">See requirements and examples</a>.</p>
           <a class="docs" href="https://github.com/brianjmeier/leasehold#readme">Read the documentation <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
         </div>
         <div class="tool-list">

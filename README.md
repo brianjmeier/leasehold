@@ -11,7 +11,7 @@ again for the same resource returns the agent’s existing lease.
 
 You need macOS or Linux and Node.js 22.18 or newer. For the built-in
 `chrome` pool, install Chrome or Chromium. Leasehold runs directly from
-the checkout using Node built-ins.
+the checkout. The TOML parser for Supabase is included.
 
 ### 1. Install the command
 
@@ -76,18 +76,70 @@ Codex ──────── leasehold mcp ──┼── Leasehold daemon �
 OpenCode ───── leasehold mcp ──┘                         └── Your service
 ```
 
-Chrome works out of the box. Add other pools in
-`~/.config/leasehold/config.json` or point `LEASEHOLD_CONFIG` at a file.
-The [example configuration](leasehold.example.json) shows two ways to run a service.
+## Built-in resources
 
-- **Dedicated** gives each holder its own instance. The PostgreSQL example
-  stops an idle database and keeps its files until the lease ends.
-- **Shared** lets holders of the same variant connect to one instance.
-  The Supabase services example keeps the stack running for ten minutes
-  after the last holder releases it. Set the project path before using it.
+| Request to `lease` | Requirements | Ready outputs |
+| --- | --- | --- |
+| `{"pool":"chrome","variant":"headless"}` | Chrome or Chromium. Use `headed` for a visible window. | `CDP_URL`, `CDP_WS_ENDPOINT` |
+| `{"pool":"supabase","variant":"db"}` | Local Supabase CLI, Docker and a project with `supabase/config.toml` | `DATABASE_URL` |
+| `{"pool":"supabase","variant":"auth"}` | Same, with Auth and REST | Also `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` |
+| `{"pool":"supabase","variant":"full"}` | Same, including Realtime | Same as `auth` |
+| `{"pool":"server","variant":"dev"}` | A trusted development command in the configuration below | `URL` |
 
-Use disposable data for tests. Review the start and stop commands in a pool
-before enabling it.
+### Lease a local Supabase database
+
+Start the MCP client in the project root or set `LEASEHOLD_WORKSPACE` in
+the client’s environment. Use disposable data. Each holder gets a private
+copy of the Supabase project, its own ports and a verified PostgreSQL login.
+
+> Ask Leasehold for `{"pool":"supabase","variant":"db","waitMs":0}`.
+> Call `lease_wait` with the returned ID until ready. Use `DATABASE_URL`
+> to verify a migration, then release only that lease. Keep connection
+> strings and API keys out of chat and logs.
+
+Leasehold copies the project into a private work directory before starting
+the CLI. An idle stop preserves the volume for the next request. A changed
+project or recipe rebuilds the lease on the next request.
+**Release deletes the leased database and its data.** The original project
+and its normal Supabase stack are separate.
+
+### Configure a development server or checkout
+
+Set pools in `~/.config/leasehold/config.json` or point `LEASEHOLD_CONFIG`
+at a file. This example runs the development command in the requesting
+workspace and writes a lease-specific database URL into a checkout file.
+
+```json
+{
+  "pools": {
+    "server": { "command": "npm run dev -- --port {{port}}", "readyPath": "/" },
+    "supabase": {
+      "maxRunning": 2,
+      "checkout": {
+        "envFile": ".env.local",
+        "env": { "DATABASE_URL": "{dbUrl}" },
+        "seed": [],
+        "seedNeeds": "db",
+        "seedRequires": ""
+      }
+    }
+  }
+}
+```
+
+Development servers receive `PORT` and `LEASEHOLD_WORKSPACE`. The command
+can use `{{port}}` and `{{workdir}}`. Only use settings and workspaces you
+trust. The optional `seed` is an argv array, run once per fresh database
+with the configured environment values. Supported substitutions are
+`{dbUrl}`, `{dbPort}`, `{apiUrl}`, `{anonKey}`, and `{serviceRoleKey}`.
+
+### Other processes and containers
+
+The [example configuration](leasehold.example.json) includes a dedicated
+PostgreSQL container and a shared HTTP service. A dedicated pool gives
+each holder its own instance. A shared pool keeps one instance of each
+variant running for all its holders. The generic process driver supports
+an argv or shell command, a readiness check, outputs, and a stop command.
 
 ## Use the CLI
 
@@ -237,7 +289,7 @@ Every route speaks JSON.
 ## Optional integration with Tend
 
 If you already run [Tend](https://github.com/brianjmeier/tend), Leasehold
-can reuse its Chrome and Supabase pools. Plain `leasehold mcp` detects a
+uses one shared worker for Chrome, Supabase and development servers. Plain `leasehold mcp` detects a
 local Tend installation at its default location. Use `leasehold mcp --tend`
 to require that connection. See the [Tend integration guide](docs/tend.md)
 for setup, ownership rules and Supabase verification.
@@ -255,15 +307,15 @@ host integrations.
 | [mcp](src/mcp/) | Stdio framing, MCP negotiation, tool schemas, workspace and holder checks. |
 | [standalone](src/standalone/) | Configuration, HTTP client, daemon, process runner and the [engine](src/standalone/engine/). |
 | [system](src/system/) | Unix socket I/O, process liveness and atomic env file edits shared by both hosts. |
-| [supervised](src/supervised/) | Private stdio MCP worker for a host that supplies its own resource drivers. |
+| [drivers](src/drivers/) | Workspace checks, Supabase configuration, migrations, login verification and cleanup. The [process runner](src/standalone/runner.ts) runs Chrome and development servers. |
+| [supervised](src/supervised/) | Host-managed stdio transport for the same six MCP tools, engine and drivers. |
 | [tend](src/tend/) | One socket session, heartbeats and session-local lease IDs. The host supplies resource state. |
 
-The standalone engine admits and starts local processes. Its state
+Both transports use the same engine to admit and start local processes. Its state
 changes run through [Engine](src/standalone/engine/engine.ts). Port placement,
 views, events and orphan sweeps have separate modules. Shutdown waits for
 in-flight work before unlocking state. [Boundary tests](test/architecture.test.ts)
-check that the two hosts cannot import each other or leak runtime dependencies
-into embedded code.
+keep the MCP transports and drivers separate from the portable policy modules.
 
 The [website](site/) is independent of the runtime. Serve that directory
 with any static HTTP server to preview the demo and configuration picker.
@@ -276,4 +328,6 @@ npm ci && npm run check   # type checks, unit tests and MCP integration tests
 ```
 
 The end-to-end tests start a real daemon, real processes, the MCP server over stdio, and a
-real Chrome when the machine has one.
+real Chrome when the machine has one. Run `node tooling/verify-real.ts` with
+Chrome, Docker, the Supabase CLI and `psql` installed to test a development
+server, Chrome, SQL, Auth, REST and database recovery in a temporary project.
