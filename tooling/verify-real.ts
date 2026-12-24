@@ -50,6 +50,16 @@ function sql(connection: string, query: string) {
     },
   }).trim()
 }
+const urlsIn = (file: string) =>
+  [...readFileSync(join(project, file), "utf8").matchAll(/^\w*DATABASE_URL=(.*)$/gm)].map((line) => line[1]!)
+const refused = (connection: string) => {
+  try {
+    sql(connection, "select 1")
+    return false
+  } catch (error) {
+    return String((error as { stderr: string }).stderr).includes("password authentication failed")
+  }
+}
 async function until(check: () => boolean) {
   for (let i = 0; i < 300; i++) {
     if (check()) return
@@ -63,7 +73,8 @@ try {
   mkdirSync(join(project, "supabase/migrations"), { recursive: true })
   writeFileSync(
     join(project, "supabase/migrations/20261220000000_fixture.sql"),
-    "create table public.lh_test(id int primary key);insert into public.lh_test values (1);grant select on public.lh_test to service_role;",
+    "create table public.lh_test(id int primary key);insert into public.lh_test values (1);grant select on public.lh_test to service_role;" +
+      "create role app_user login password 'fixed';create role app_admin;grant select on public.lh_test to app_user;",
   )
   writeFileSync(
     join(project, "dev.mjs"),
@@ -80,8 +91,13 @@ try {
           maxRunning: 1,
           checkout: {
             envFile: ".env.lh",
-            env: { DATABASE_URL: "{dbUrl}" },
-            seed: ["sh", "-c", 'test -n "$DATABASE_URL" && echo seeded >> .seeded'],
+            env: { DATABASE_URL: "{dbUrl}", APP_DATABASE_URL: "{dbUrl:app_user}" },
+            otherEnvFiles: { "apps/web/.env.local": { DATABASE_URL: "{dbUrl:app_admin}" } },
+            seed: [
+              "sh",
+              "-c",
+              `psql -X "$DATABASE_URL" -c "alter role app_user password 'fixed'" && echo seeded >> .seeded`,
+            ],
             seedNeeds: "db",
             seedRequires: "",
           },
@@ -124,6 +140,15 @@ try {
       assert.ok(readFileSync(join(project, ".env.lh"), "utf8").includes(url))
       assert.equal(readFileSync(join(project, ".seeded"), "utf8"), "seeded\n")
       assert.equal(sql(url, "insert into public.lh_test values(2); select count(*) from public.lh_test"), "2")
+      const logins = [...urlsIn(".env.lh"), ...urlsIn("apps/web/.env.local")]
+      assert.deepEqual(
+        logins.map((one) => sql(one, "select current_user")),
+        ["postgres", "app_user", "app_admin"],
+      )
+      assert.equal(sql(logins[1]!, "select count(*) from public.lh_test"), "2")
+      const fixed = new URL(logins[1]!)
+      fixed.password = "fixed"
+      assert.ok(refused(fixed.href))
       const api = values.SUPABASE_URL!
       assert.ok((await fetch(api + "/auth/v1/health", { headers: { apikey: values.SUPABASE_ANON_KEY! } })).ok)
       const key = values.SUPABASE_SERVICE_ROLE_KEY!
@@ -142,7 +167,15 @@ try {
       assert.equal(resumed.id, lease.id)
       assert.equal(sql(resumed.outputs!.DATABASE_URL!, "select count(*) from public.lh_test"), "2")
       assert.equal(readFileSync(join(project, ".seeded"), "utf8"), "seeded\n")
+      assert.deepEqual([...urlsIn(".env.lh"), ...urlsIn("apps/web/.env.local")], logins)
       await a("release", { lease: lease.id })
+      await until(() => !existsSync(join(project, ".env.lh")) && !existsSync(join(project, "apps/web/.env.local")))
+      const next = await b("lease", { pool, variant: "db", waitMs: 240000 })
+      assert.equal(next.state, "ready")
+      assert.equal(new URL(next.outputs!.DATABASE_URL!).port, new URL(url).port)
+      assert.deepEqual(logins.map(refused), [true, true, true])
+      await b("release", { lease: next.id })
+      console.log("Every login of the ended lease was refused by the next lease on its port")
       console.log("Supabase queue, migration, verified checkout, seed once, SQL, Auth and REST passed")
     }
   }

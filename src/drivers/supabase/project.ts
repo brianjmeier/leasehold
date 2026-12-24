@@ -1,24 +1,11 @@
 // Ported from Tend’s database driver. See THIRD_PARTY.md.
 import { createHash, createHmac } from "node:crypto"
 import { createRequire } from "node:module"
+import { isRecord, type Connect, type Needs } from "./connect.ts"
 const { parse } = createRequire(import.meta.url)("../vendor/smol-toml.cjs") as {
   parse: (text: string) => Record<string, unknown>
 }
 const thrownWords = (e: unknown) => (e instanceof Error ? e.message : String(e))
-export const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === "object" && !!x && !Array.isArray(x)
-export const NEEDS = ["db", "auth", "full"] as const
-
-export type Needs = (typeof NEEDS)[number]
-
-export type Connect =
-  | { readonly needs: "db"; readonly dbUrl: string }
-  | {
-      readonly needs: "auth" | "full"
-      readonly dbUrl: string
-      readonly apiUrl: string
-      readonly anonKey: string
-      readonly serviceRoleKey: string
-    }
 
 export type Activity = {
   readonly transactions: number
