@@ -131,7 +131,28 @@ Development servers receive `PORT` and `LEASEHOLD_WORKSPACE`. The command
 can use `{{port}}` and `{{workdir}}`. Only use settings and workspaces you
 trust. The optional `seed` is an argv array, run once per fresh database
 with the configured environment values. Supported substitutions are
-`{dbUrl}`, `{dbPort}`, `{apiUrl}`, `{anonKey}`, and `{serviceRoleKey}`.
+`{dbUrl}`, `{dbUrl:role}`, `{dbPort}`, `{apiUrl}`, `{anonKey}`, and
+`{serviceRoleKey}`.
+
+When tests connect as other roles, or apps read their own env files, name both
+in the recipe:
+
+```json
+{
+  "envFile": ".env.local",
+  "env": { "DATABASE_URL": "{dbUrl}", "APP_DATABASE_URL": "{dbUrl:app_user}" },
+  "otherEnvFiles": {
+    "apps/web/.env.local": { "DATABASE_URL": "{dbUrl:app_user}" }
+  }
+}
+```
+
+`{dbUrl}` logs in as `postgres` and `{dbUrl:app_user}` as `app_user`, a role
+your migrations or seed create. Leasehold gives each role a password for that
+lease alone, in place of one fixed in a migration, so a URL left over from an
+ended lease cannot log in to the next lease on its port. Roles that belong to
+Supabase or PostgreSQL keep their own logins. Leasehold takes its lines out of
+every file when the lease ends or stops. The seed is given the lines in `env`.
 
 ### Other processes and containers
 

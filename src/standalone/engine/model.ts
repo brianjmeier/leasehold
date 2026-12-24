@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { resolve } from "node:path"
-import type { Launch, Asked, Holder, LeaseEvent, LeaseState } from "../../contracts/leases.ts"
+import type { Launch, Asked, Holder, LeaseEvent, LeaseState, LeaseView } from "../../contracts/leases.ts"
 import type { Variant } from "../config.ts"
 
 export type Lease = {
@@ -27,7 +27,7 @@ export type Instance = {
   readonly leaseId?: string
   readonly driver?: "chrome" | "supabase" | "server"
   readonly launch?: Launch
-  checkout?: { envFile: string | null; seeded: readonly string[] | null }
+  checkout?: LeaseView["checkout"]
   cleanupAt?: number
   cleanupTries?: number
   readonly id: string

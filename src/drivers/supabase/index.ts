@@ -8,21 +8,26 @@ import {
   belongsTo,
   connectOf,
   excludedFor,
-  isRecord,
-  NEEDS,
   serves,
   signedFor,
   activityOf,
   activityProbeOf,
-  type Connect,
-  type Needs,
 } from "./project.ts"
+import { isRecord, loginAs, NEEDS, type Connect, type Needs } from "./connect.ts"
 import { configure, inspect, inside } from "./files.ts"
-import { linesFor } from "./checkout.ts"
+import { envFilesOf, linesFor, NO_RECIPE, readRecipe, rolesOf, type EnvLine } from "./checkout.ts"
 import { existsProject, containers, docker, run, lines, label, removeProject, PortBusy } from "./commands.ts"
 
 type Stack = { leaseId: string; workdir: string; variant: string; launch: Launch; slot: number }
-type Saved = { project: string; login: string; apiSeed: string; seeded: boolean; digest: string; createdEnv?: boolean }
+type Saved = {
+  project: string
+  login: string
+  apiSeed: string
+  seeded: boolean
+  digest: string
+  createdEnv?: boolean
+  createdEnvs?: Record<string, boolean>
+}
 const secret = () => randomBytes(24).toString("hex")
 const workspaceOf = (s: Stack) => join(s.workdir, "project")
 const identity = (s: Stack) =>
@@ -61,15 +66,68 @@ export function needs(variant: string): Needs {
   return variant as Needs
 }
 
-async function verifyLogin(project: string, login: string) {
+// Whether this lease made the file, or undefined before it looked. createdEnv is how a lease kept it for its only file.
+const createdBy = (record: Saved, path: string): boolean | undefined => record.createdEnvs?.[path] ?? record.createdEnv
+
+async function verifyLogin(project: string, login: string, role = "postgres") {
   const check =
-    'IFS= read -r PGPASSWORD && export PGPASSWORD PGREQUIREAUTH=scram-sha-256 && exec psql -X -w -h "$(hostname)" -U postgres -d postgres -Atqc "select session_user,current_user"'
-  const names = await run("docker", ["exec", "-i", "supabase_db_" + project, "sh", "-c", check], {
+    'IFS= read -r PGPASSWORD && export PGPASSWORD PGREQUIREAUTH=scram-sha-256 && exec psql -X -w -h "$(hostname)" -U "$1" -d postgres -Atqc "select session_user"'
+  const name = await run("docker", ["exec", "-i", "supabase_db_" + project, "sh", "-c", check, "sh", role], {
     input: login + "\n",
     timeout: 10000,
   })
-  if (names !== "postgres|postgres") throw new Error("Supabase login verification failed")
+  if (name !== role) throw new Error("Supabase login verification failed for " + role)
 }
+
+// SQL travels on stdin only, since it carries passwords.
+const asAdmin = (project: string, sql: string) =>
+  run(
+    "docker",
+    [
+      "exec",
+      "-i",
+      "supabase_db_" + project,
+      "psql",
+      ..."-X -w -q -At -v ON_ERROR_STOP=1 -U supabase_admin -d postgres".split(" "),
+    ],
+    { input: sql },
+  )
+
+// Gives each role a login of this lease alone, and says which one could not have it.
+async function giveLogins(project: string, dbUrl: string, roles: readonly string[]): Promise<string | null> {
+  if (roles.length === 0) return null
+  const named = roles.map((role) => `'${role}'`).join(", ")
+  const there = lines(await asAdmin(project, `select rolname from pg_roles where rolname in (${named});\n`))
+  const passwords = there.map((role) => [role, new URL(loginAs(dbUrl, role)).password] as const)
+  if (there.length)
+    await asAdmin(
+      project,
+      passwords.map(([role, password]) => `ALTER ROLE "${role}" LOGIN PASSWORD '${password}';\n`).join(""),
+    )
+  const missing = roles.filter((role) => !there.includes(role))
+  if (missing.length)
+    return `The database has no role ${missing.join(" or ")}, which the checkout asks a login for. Create it in a migration or in the seed.`
+  for (const [role, password] of passwords) {
+    const refused = await verifyLogin(project, password, role).then(
+      () => false,
+      () => true,
+    )
+    if (refused) return `The role ${role} cannot log in to the database. Check what its migration or the seed allows it.`
+  }
+  return null
+}
+
+const valuesOf = (env: readonly EnvLine[], details: Connect): Record<string, string> =>
+  Object.fromEntries(linesFor(env, details).map((line) => [line.name, line.value]))
+
+const isNew = (file: string): Promise<boolean> =>
+  lstat(file).then(
+    () => false,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+      return true
+    },
+  )
 async function checked(stack: Stack, record: Saved): Promise<Connect> {
   const status: unknown = JSON.parse(await cli(stack, ["status", "-o", "json"]))
   const details = connectOf(status, needs(stack.variant))
@@ -129,27 +187,9 @@ export async function startStack(stack: Stack, another: () => Promise<boolean>, 
   const ids = await containers(project)
   if (ids.length) await docker("update", "--restart=no", ...ids)
   const details = await checked(stack, record)
-  // The password travels on stdin only. Confirm it on the container network,
+  // Confirm the password on the container network,
   // where Supabase does not implicitly trust loopback connections.
-  await run(
-    "docker",
-    [
-      "exec",
-      "-i",
-      "supabase_db_" + project,
-      "psql",
-      "-X",
-      "-w",
-      "-q",
-      "-v",
-      "ON_ERROR_STOP=1",
-      "-U",
-      "supabase_admin",
-      "-d",
-      "postgres",
-    ],
-    { input: "ALTER ROLE postgres PASSWORD '" + record.login + "';\n" },
-  )
+  await asAdmin(project, "ALTER ROLE \"postgres\" LOGIN PASSWORD '" + record.login + "';\n")
   await verifyLogin(project, record.login)
   const outputs: Record<string, string> = { DATABASE_URL: details.dbUrl }
   if (details.needs !== "db")
@@ -161,29 +201,37 @@ export async function startStack(stack: Stack, another: () => Promise<boolean>, 
   if (!wanted()) throw new Error("The lease ended during Supabase startup")
   if ((await inspect(stack.launch, needs(stack.variant))).digest !== record.digest)
     throw new Error("Workspace changed during Supabase startup. Request another lease.")
-  const env = Object.fromEntries(linesFor(recipe.env, details).map((line) => [line.name, line.value]))
-  const envFile = recipe.envFile ? await inside(stack.launch.workspace, recipe.envFile) : null
-  if (envFile) {
-    if (record.createdEnv === undefined) {
-      record.createdEnv = await lstat(envFile).then(
-        () => false,
-        (error: NodeJS.ErrnoException) => {
-          if (error.code !== "ENOENT") throw error
-          return true
-        },
-      )
+  const roles = rolesOf(recipe)
+  const seeds = recipe.seed.length > 0 && !record.seeded
+  const refused = await giveLogins(project, details.dbUrl, roles)
+  // Its holder may have dropped a role since. The data must still come back.
+  if (refused !== null && !seeds && !prior) throw new Error(refused)
+  const written: string[] = []
+  for (const { path, env } of envFilesOf(recipe)) {
+    const file = await inside(stack.launch.workspace, path)
+    if (createdBy(record, path) === undefined) {
+      record.createdEnvs = { ...record.createdEnvs, [path]: await isNew(file) }
       await save(stack, record)
     }
-    const error = await writeEnv(envFile, stack.leaseId, env)
+    const error = await writeEnv(file, stack.leaseId, valuesOf(env, details))
     if (error) throw new Error(error)
+    written.push(file)
   }
-  if (recipe.seed.length && !record.seeded) {
+  if (seeds) {
     if (!wanted()) throw new Error("The lease ended before seeding")
-    await run(recipe.seed[0]!, recipe.seed.slice(1), { cwd: stack.launch.workspace, seedEnv: env, timeout: 600000 })
+    await run(recipe.seed[0]!, recipe.seed.slice(1), {
+      cwd: stack.launch.workspace,
+      seedEnv: valuesOf(recipe.env, details),
+      timeout: 600000,
+    })
+    // A seed can create a role, or give one a fixed password again.
+    const refused = await giveLogins(project, details.dbUrl, roles)
+    if (refused !== null) throw new Error(refused)
     record.seeded = true
     await save(stack, record)
   }
-  return { outputs, checkout: { envFile, seeded: recipe.seed.length ? recipe.seed : null } }
+  const envFile = recipe.envFile ? written.shift()! : null
+  return { outputs, checkout: { envFile, otherEnvFiles: written, seeded: recipe.seed.length ? recipe.seed : null } }
 }
 
 export async function checkStack(stack: Stack) {
@@ -219,10 +267,9 @@ export async function activity(stack: Stack, dbUrl: string) {
 export async function stopStack(stack: Stack, keep: boolean) {
   const record = await saved(stack)
   if (!record) return
-  const path = (stack.launch.checkout as { envFile?: string } | undefined)?.envFile
-  if (path) {
+  for (const { path } of envFilesOf(readRecipe(stack.launch.checkout ?? NO_RECIPE))) {
     try {
-      await clearEnv(await inside(stack.launch.workspace, path), stack.leaseId, record.createdEnv)
+      await clearEnv(await inside(stack.launch.workspace, path), stack.leaseId, createdBy(record, path))
     } catch {
       process.stderr.write("leasehold: unable to clear a changed checkout path\n")
     }

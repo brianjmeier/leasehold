@@ -25,6 +25,7 @@
     "./managed": "./src/core/managed.ts",
     "./chrome": "./src/core/chrome.ts",
     "./client": "./src/standalone/client.ts",
+    "./checkout": "./src/drivers/supabase/checkout.ts",
     "./config": "./src/standalone/config.ts",
     "./engine": "./src/standalone/engine/index.ts",
     "./tend-protocol": "./src/contracts/tend.ts"

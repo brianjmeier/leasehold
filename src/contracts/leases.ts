@@ -48,7 +48,11 @@ export type LeaseAsk = {
 }
 
 export type LeaseView = {
-  readonly checkout?: { readonly envFile: string | null; readonly seeded: readonly string[] | null }
+  readonly checkout?: {
+    readonly envFile: string | null
+    readonly otherEnvFiles?: readonly string[]
+    readonly seeded: readonly string[] | null
+  }
   readonly label?: string
   readonly profileDir?: string
   readonly id: string
