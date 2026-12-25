@@ -102,12 +102,13 @@ export class Engine {
   instanceOf(lease: Lease) {
     return this.views.instanceOf(lease)
   }
-  // Reads the project a database was built from again, for every answer that hands it out or brings it back.
+  // Reads the project a database was built from again, for an answer that hands it out or brings it
+  // back. While the project cannot be read, what was known of it stands.
   async compareProject(lease: Lease): Promise<void> {
     if (this.config.pools[lease.pool]?.driver !== "supabase" || !isActive(lease)) return
     if (lease.instance === null || !lease.launch) return
     const digest = await digestOf(lease.launch, lease.variant)
-    lease.projectChanged = digest !== lease.launch.digest || undefined
+    if (digest !== null) lease.projectChanged = digest !== lease.launch.digest || undefined
   }
 
   async verified(lease: Lease): Promise<LeaseView> {
@@ -194,8 +195,9 @@ export class Engine {
           (held.launch?.workspace !== ask.launch?.workspace || held.launch?.command !== ask.launch?.command)))
     if (held && changed && held.launch?.workspace !== ask.launch?.workspace)
       throw new LeaseError("Release this lease before changing its workspace")
-    if (held && pool.driver === "supabase" && held.instance !== null) held.projectChanged = changed || undefined
-    else if (held && changed && !ask.launch?.problem) {
+    if (held && pool.driver === "supabase" && held.instance !== null) {
+      if (ask.launch?.digest) held.projectChanged = changed || undefined
+    } else if (held && changed && !ask.launch?.problem) {
       // Nothing is lost: a server has no data here, and this database was not built yet.
       this.release(held.id, "the workspace inputs changed")
       held = undefined

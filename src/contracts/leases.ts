@@ -119,6 +119,8 @@ export interface LeaseService {
   ask(input: LeaseAsk): Promise<LeaseView>
   list(holder?: string): Promise<readonly LeaseView[]>
   get(id: string): Promise<LeaseView>
+  // The lease as it was last known, to see whose it is. Unlike get, it checks and reads nothing.
+  known?(id: string): Promise<LeaseView>
   wait(id: string, timeoutMs: number): Promise<LeaseView>
   using(id: string): Promise<LeaseView>
   keep(id: string, kept: boolean): Promise<LeaseView>

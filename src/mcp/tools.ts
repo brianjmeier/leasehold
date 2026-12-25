@@ -38,7 +38,7 @@ export async function leaseTools(client: LeaseService, options: McpOptions) {
     return options.pools === null ? pools : pools.filter((one) => options.pools?.includes(one.name))
   }
   const mine = async (id: string): Promise<LeaseView> => {
-    const view = await client.get(id)
+    const view = await (client.known?.(id) ?? client.get(id))
     if (!offered(view.pool)) throw new Error("pool not offered here")
     if (!options.admin && view.holder.id !== options.holder.id)
       throw new Error(`lease ${id} is not yours; you hold only your own leases`)
