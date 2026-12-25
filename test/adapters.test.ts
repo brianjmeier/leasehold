@@ -75,6 +75,43 @@ test("Pi says that its agent is at work before each tool, without the tool waiti
   }
 })
 
+test("Pi shows the question and what ended without waking a session that rests", async () => {
+  const home = mkdtempSync(join(tmpdir(), "lh-pi-"))
+  const kinds = ["ready", "asked", "stopped", "reaped", "released", "failed", "killed"]
+  let given = false
+  const server = createServer((req, res) => {
+    const { searchParams } = new URL(req.url!, "http://pi")
+    if (searchParams.get("since") === "999999999999") return res.end('{"seq":0,"events":[]}')
+    if (given) return
+    given = true
+    res.end(JSON.stringify({ seq: 9, events: kinds.map((kind) => ({ kind, message: kind })) }))
+  })
+  const socket = join(home, "s.sock")
+  await new Promise<void>((resolve) => server.listen(socket, resolve))
+  const adapter = new URL("../adapters/pi/leasehold.ts", import.meta.url)
+  const script = `import extension from ${JSON.stringify(adapter.href)}
+    const does = {}, wakes = [], shows = []
+    extension({
+      on(name, call) { does[name] = call },
+      sendUserMessage(text) { wakes.push(text.split(" ").at(-1)) },
+      sendMessage(message, options) { (options?.triggerTurn ? wakes : shows).push(message.content.split(" ").at(-1)) },
+    })
+    await does.session_start()
+    setTimeout(() => { console.log(JSON.stringify({ wakes, shows })); process.exit(0) }, 300)`
+  const env = { PATH: process.env.PATH, LEASEHOLD_HOME: home, LEASEHOLD_SOCKET: socket }
+  try {
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { env })
+    assert.deepEqual(JSON.parse(stdout), {
+      wakes: ["ready", "failed", "killed"],
+      shows: ["asked", "stopped", "reaped", "released"],
+    })
+  } finally {
+    server.closeAllConnections()
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 test("every client badge links to a setup guide with a working example", () => {
   const html = read("site/index.html").split('class="wrap clients"')[1]!.split("</div>")[0]!
   assert.match(

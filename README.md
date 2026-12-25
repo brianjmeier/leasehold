@@ -103,8 +103,10 @@ other builds out of the block. A port taken meanwhile moves the lease to the nex
 block. Ports 45000 to 45099 are held for as long as a build runs, one per block.
 
 Leasehold copies the project into a private work directory before starting
-the CLI. An idle stop preserves the volume for the next request. A changed
-project or recipe rebuilds the lease on the next request.
+the CLI. An idle stop preserves the volume for the next request. The holder
+who asks again gets the same database back as it was, also when the project has
+changed since. The answer says so. To build a fresh one from the project as it is
+now, release the lease and ask again.
 **Release deletes the leased database and its data.** The original project
 and its normal Supabase stack are separate.
 
@@ -272,14 +274,15 @@ When the pool is full and another lease waits, a holder is asked sooner, after
 
 Some work answers for a holder:
 
-- **Supabase:** a client with a statement running, or with a transaction open that
-  was not silent for the whole idle limit. The database is asked only once its
-  holder would be.
+- **Supabase:** a client with a statement running, also through the REST API once it
+  runs for six seconds, or with a transaction open. One that waits, in a
+  transaction, for a lock or for its client, counts until it was silent for the
+  whole idle limit. The database is asked only once its holder would be.
 - **Chrome:** its open pages changed.
 - **Other pools:** what the `activity` command says.
 
 The Claude Code hook and the Pi extension say that the agent is at work before
-each command. Without them, or in one long command, only the work above speaks for
+each command. The question itself does not wake a Pi session that rests. Without them, or in one long command, only the work above speaks for
 an agent that does not answer. Use `keep` for a lease that nobody speaks for, such
 as a database you use by hand.
 

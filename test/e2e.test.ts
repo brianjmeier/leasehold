@@ -13,6 +13,7 @@ import { parseConfig } from "../src/standalone/config.ts"
 import { AlreadyRunning, startDaemon, type Daemon } from "../src/standalone/daemon.ts"
 import { instancePrefix, type LeaseView } from "../src/standalone/engine/index.ts"
 import { findChrome, systemRunner } from "../src/standalone/runner.ts"
+import { listenAtWork } from "../src/system/at-work.ts"
 
 const CLI = new URL("../src/cli.ts", import.meta.url).pathname
 const SERVER = "require('http').createServer((q,r)=>r.end('ok '+process.pid)).listen(+process.argv.at(-1),'127.0.0.1')"
@@ -288,6 +289,14 @@ describe("leasehold end to end", () => {
     const before = lease.usedAt
     await guard({ LEASEHOLD_HOME: home, LEASEHOLD_SOCKET: daemon.socket })
     assert.ok(lease.usedAt > before)
+    // Under Tend the bridge speaks for its guest, and nobody else does.
+    const spoken = lease.usedAt
+    const work = listenAtWork(home, "hooked")
+    const told = work.last()
+    await guard({ LEASEHOLD_HOME: home, LEASEHOLD_SOCKET: daemon.socket, LEASEHOLD_TEND_SOCKET: join(home, "tend.sock") })
+    assert.ok(work.last() > told)
+    assert.equal(lease.usedAt, spoken)
+    work.close()
     await client.call("POST", `/leases/${id}/release`, {})
     // One that takes the connection and says nothing, and none at all, which must not start one.
     const silent = createServer(() => undefined)

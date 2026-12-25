@@ -6,7 +6,7 @@ import { basename, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
 import { defaultConfigPath, defaultHome, loadConfig } from "./standalone/config.ts"
-import { tendClient } from "./tend/service.ts"
+import { hearAtWork, tendClient } from "./tend/service.ts"
 import { tendSocket } from "./tend/session.ts"
 import { connect, sayAtWork } from "./standalone/client.ts"
 import { standaloneService } from "./standalone/service.ts"
@@ -174,7 +174,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
       if (!socket) await serveMcp(standaloneService(client), options)
       else {
         if (options.admin) throw new Error("Tend controls administration of its own pools.")
-        const proxy = await tendClient(socket, options.holder)
+        const proxy = await tendClient(socket, options.holder, defaultHome())
         try {
           await serveMcp(proxy, {
             ...options,
@@ -303,7 +303,11 @@ const main = async (argv: readonly string[]): Promise<number> => {
       }
       const cmd = typeof hook.tool_input?.command === "string" ? hook.tool_input.command : null
       const refused = cmd === null ? null : guardCommand(config, cmd)
-      if (values.holder !== undefined && !socket) await sayAtWork(values.holder)
+      if (values.holder !== undefined) {
+        // Tend's own Tendy has no bridge that listens: Tend speaks for it.
+        if (socket) hearAtWork(defaultHome(), values.holder)
+        else await sayAtWork(values.holder)
+      }
       if (refused !== null)
         process.stdout.write(
           `${JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: refused.say } })}\n`,

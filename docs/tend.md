@@ -60,9 +60,17 @@ permissions, worktree and live leases. Disconnecting this client leaves the
 Tendy's resources running. **Explicitly releasing a lease also releases it
 for the Tendy.** Never copy a Tendy token into project configuration.
 
-Tend says that a Tendy is at work for as long as it is, so its leases are never
-asked for then. Once it rests, they end like any other
-[unused lease](../README.md#when-an-unused-lease-ends).
+Leases end by one rule, [when nobody says that they are needed](../README.md#when-an-unused-lease-ends).
+Exactly one side says it for each holder:
+
+- **A Tendy's leases:** Tend, each time it calls `using` for them. How long that
+  goes on, and what counts as rest, is Tend's to decide.
+- **An independent client's leases:** the bridge, after the Claude Code hook or the
+  Pi extension told it that the agent is at work. Without one of them, a client
+  that does not call `using` is not heard, and only work in the resource itself
+  speaks for it. Tend does not pass the question on, so such a client is not asked
+  before its lease ends. A database that was stopped keeps its data and comes back
+  with `lease`.
 
 Use `held` and `lease_wait` to poll for changes. The bridge omits standalone
 administrator tools, notifications and idle countdowns.
