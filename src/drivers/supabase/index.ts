@@ -8,6 +8,7 @@ import {
   belongsTo,
   connectOf,
   excludedFor,
+  isInBlock,
   serves,
   signedFor,
   activityOf,
@@ -16,6 +17,7 @@ import {
 import { isRecord, loginAs, NEEDS, type Connect, type Needs } from "./connect.ts"
 import { configure, inspect, inside } from "./files.ts"
 import { envFilesOf, linesFor, NO_RECIPE, readRecipe, rolesOf, type EnvLine } from "./checkout.ts"
+import { describePort, takeBlock, type Place } from "./blocks.ts"
 import { existsProject, containers, docker, run, lines, label, removeProject, PortBusy } from "./commands.ts"
 
 type Stack = { leaseId: string; workdir: string; variant: string; launch: Launch; slot: number }
@@ -155,7 +157,42 @@ async function checked(stack: Stack, record: Saved): Promise<Connect> {
   return { ...details, dbUrl: url.href }
 }
 
-export async function startStack(stack: Stack, another: () => Promise<boolean>, wanted: () => boolean = () => true) {
+// Stops the project's containers, and fails while Docker still lists one. Its volumes stay.
+async function closeStack(stack: Stack, project: string) {
+  if ((await containers(project)).length === 0) return
+  await cli(stack, ["stop"])
+  if ((await containers(project)).length > 0) throw new Error("The previous stack has not finished closing")
+}
+
+const STARTS_AT_MOST = 3
+
+// Runs the build on a free block. A port that is taken while it runs moves it to the next one.
+async function build(stack: Stack, config: string, record: Saved, keep: boolean, place: Place) {
+  const exclusions = excludedFor(needs(stack.variant))
+  for (let starts = 1; ; starts++) {
+    const letGo = await takeBlock(stack, config, place)
+    try {
+      const apiSeed = stack.variant === "db" ? null : record.apiSeed
+      await configure(workspaceOf(stack), config, record.project, stack.slot, apiSeed)
+      await cli(stack, ["start", "-x", exclusions.join(",")])
+      return
+    } catch (error) {
+      if (!(error instanceof PortBusy)) throw error
+      const why = error.port === null ? error.message : await describePort(error.port, place.ports)
+      await (keep ? closeStack(stack, record.project) : removeProject(record.project))
+      // One outside the block is a port the CLI chose by itself, and the same in every block.
+      const follows = error.port !== null && !isInBlock(error.port, stack.slot)
+      if (follows || starts >= STARTS_AT_MOST || !place.another()) {
+        const tries = follows || starts === 1 ? "" : `, after ${starts} builds that each lost a port`
+        throw new Error("Supabase could not start: " + why + tries)
+      }
+    } finally {
+      await letGo()
+    }
+  }
+}
+
+export async function startStack(stack: Stack, place: Place, wanted: () => boolean = () => true) {
   const workdir = workspaceOf(stack)
   await mkdir(stack.workdir, { recursive: true, mode: 0o700 })
   const prior = await saved(stack)
@@ -172,18 +209,9 @@ export async function startStack(stack: Stack, another: () => Promise<boolean>, 
   const { config, recipe, digest } = await inspect(stack.launch, needs(stack.variant), workdir)
   if (record.digest !== digest) throw new Error("Workspace changed while waiting. Request the database again.")
   await save(stack, record)
-  const exclusions = excludedFor(needs(stack.variant))
-  for (let i = 0; ; i++) {
-    await configure(workdir, config, project, stack.slot, stack.variant === "db" ? null : record.apiSeed)
-    try {
-      await cli(stack, ["start", "-x", exclusions.join(",")])
-      break
-    } catch (error) {
-      if (!(error instanceof PortBusy) || i >= 2 || prior) throw error
-      await removeProject(project)
-      if (!(await another())) throw error
-    }
-  }
+  // Containers left from an earlier start hold the ports of the block they were built for.
+  if (prior) await closeStack(stack, project)
+  await build(stack, config, record, prior !== null, place)
   const ids = await containers(project)
   if (ids.length) await docker("update", "--restart=no", ...ids)
   const details = await checked(stack, record)
@@ -274,7 +302,7 @@ export async function stopStack(stack: Stack, keep: boolean) {
       process.stderr.write("leasehold: unable to clear a changed checkout path\n")
     }
   }
-  if (keep) await cli(stack, ["stop"])
+  if (keep) await closeStack(stack, record.project)
   else await removeProject(record.project)
 }
 

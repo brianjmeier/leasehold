@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { PROJECT_LABEL, causeOf, isPortTaken } from "./project.ts"
+import { PROJECT_LABEL, causeOf, isPortTaken, takenPortOf } from "./project.ts"
 
 const BASE = ["PATH", "HOME", "USER", "TMPDIR"]
 const PASSED = [...BASE, "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT", "XDG_CONFIG_HOME"]
@@ -20,7 +20,7 @@ export function run(
         if (opts.seedEnv) return reject(new Error("The configured checkout seed command failed"))
         if (error.code === "ENOENT") return reject(new Error("Executable unavailable: " + program))
         const output = stderr + "\n" + stdout
-        if (isPortTaken(output.toLowerCase())) return reject(new PortBusy("A Supabase port is already allocated"))
+        if (isPortTaken(output.toLowerCase())) return reject(new PortBusy(takenPortOf(output.toLowerCase())))
         // Never include CLI status output, connection strings, seed commands or passwords in logs.
         const hint =
           args[0] === "start"
@@ -33,7 +33,13 @@ export function run(
     child.stdin?.end(opts.input)
   })
 }
-export class PortBusy extends Error {}
+export class PortBusy extends Error {
+  readonly port: number | null
+  constructor(port: number | null) {
+    super(port === null ? "A Supabase port is already allocated" : `Port ${port} is already allocated`)
+    this.port = port
+  }
+}
 export const docker = (...args: string[]) => run("docker", args)
 export const label = (project: string) => "label=" + PROJECT_LABEL + "=" + project
 export const lines = (value: string) => value.split(/\r?\n/).filter(Boolean)

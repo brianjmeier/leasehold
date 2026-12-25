@@ -1,76 +1,11 @@
 import assert from "node:assert/strict"
-import { test, type TestContext } from "node:test"
+import { test } from "node:test"
 import { createHash } from "node:crypto"
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs"
-import { tmpdir } from "node:os"
-import { delimiter, join } from "node:path"
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { inspect } from "../src/drivers/supabase/files.ts"
-import { startStack, stopStack } from "../src/drivers/supabase/index.ts"
-
-const PATH = process.env.PATH
-const STATIC = "static"
-
-function machine(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "lh-stack-"))
-  const programs = join(root, "bin")
-  mkdirSync(programs)
-  for (const name of ["docker", "supabase"])
-    copyFileSync(new URL("./fixtures/supabase-stand-in.mjs", import.meta.url), join(programs, name))
-  writeFileSync(join(programs, "package.json"), '{"type":"module"}')
-  writeFileSync(join(programs, "servers.json"), "{}")
-  process.env.PATH = programs + delimiter + PATH
-  t.after(() => {
-    process.env.PATH = PATH
-    rmSync(root, { recursive: true, force: true })
-  })
-
-  const checkoutOf = (name: string) => {
-    const workspace = join(root, name)
-    mkdirSync(join(workspace, "supabase/migrations"), { recursive: true })
-    writeFileSync(join(workspace, "supabase/config.toml"), 'project_id = "app"\n[api]\nport=54321\n[db]\nport=54322\n')
-    writeFileSync(
-      join(workspace, "supabase/migrations/1_roles.sql"),
-      `create role app_user login password '${STATIC}';\ncreate role app_admin;\n`,
-    )
-    return workspace
-  }
-  const stackOf = async (leaseId: string, workspace: string, checkout: unknown) => ({
-    leaseId,
-    workdir: join(root, "leases", leaseId),
-    variant: "db",
-    slot: 0,
-    launch: { workspace, checkout, digest: (await inspect({ workspace, checkout }, "db")).digest },
-  })
-  const start = (stack: Awaited<ReturnType<typeof stackOf>>) => startStack(stack, async () => false)
-  // Whether the server listening on the URL's port now lets its login in.
-  const reaches = (url: string) => {
-    const { port, username, password } = new URL(url)
-    const servers = Object.values(
-      JSON.parse(readFileSync(join(programs, "servers.json"), "utf8")) as Record<
-        string,
-        { port: string; running: boolean; roles: Record<string, string> }
-      >,
-    )
-    const listening = servers.find((one) => one.running && one.port === port)
-    return listening !== undefined && listening.roles[username] === password
-  }
-  const dropRole = (role: string) => {
-    const file = join(programs, "servers.json")
-    const servers = JSON.parse(readFileSync(file, "utf8")) as Record<string, { roles: Record<string, string> }>
-    for (const server of Object.values(servers)) delete server.roles[role]
-    writeFileSync(file, JSON.stringify(servers))
-  }
-  return { checkoutOf, stackOf, start, reaches, dropRole }
-}
+import { stopStack } from "../src/drivers/supabase/index.ts"
+import { machine, STATIC } from "./fixtures/supabase-machine.ts"
 
 const RECIPE = {
   envFile: ".env",
