@@ -91,6 +91,7 @@ export function localService(engine: Engine, launch?: Launch, pool?: string): Le
       return get(engine.ask(ask).id)
     },
     get,
+    known: async (id) => engine.view(engine.lease(id)),
     list: async (holder) => {
       const rows = engine.list({ holder, pool })
       // A supervisor polls after the initiating call returns. Keep a failed
@@ -106,13 +107,12 @@ export function localService(engine: Engine, launch?: Launch, pool?: string): Le
       return get(id)
     },
     using: async (id) => {
-      await engine.compareProject(engine.lease(id))
+      // A host says this every few seconds. Of a ready lease it hands nothing out, and reads nothing.
+      const lease = engine.lease(id)
+      if (lease.state === "stopped") await engine.compareProject(lease)
       return engine.using(id)
     },
-    keep: async (id, keep) => {
-      await engine.compareProject(engine.lease(id))
-      return engine.keep(id, keep)
-    },
+    keep: async (id, keep) => engine.keep(id, keep),
     release: async (id, why) => engine.release(id, why),
   }
 }

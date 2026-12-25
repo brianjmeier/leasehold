@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import { rmSync, writeFileSync } from "node:fs"
+import fs from "node:fs/promises"
+import { syncBuiltinESMExports } from "node:module"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
 import type { LeaseService } from "../src/contracts/leases.ts"
@@ -133,11 +135,11 @@ for (const [change, file, text] of [
     // Asking says what became of the project, and what a fresh database costs.
     const again = await one.again()
     assert.equal(again.id, lease.id)
+    assert.ok(reaches(before))
+    if (change === "cannot be read any more") return assert.equal(again.projectChanged, undefined, "nobody can tell")
     assert.equal(again.projectChanged, true)
     assert.match(again.message, /project changed since.*release.*deletes this database and its data/s)
-    assert.ok(reaches(before))
     // Their own plain choice makes a fresh one.
-    if (change === "cannot be read any more") return
     engine.release(lease.id)
     await engine.drain()
     const fresh = await one.again()
@@ -182,6 +184,40 @@ for (const how of ["using", "lease", "held"])
     rmSync(migration)
     for (const name of ["held", "using", "lease", "lease_wait"]) assert.doesNotMatch(await asks(name), CHANGED, name)
   })
+
+test("a hundred words that a ready database is in use read its project no more than once", async (t) => {
+  const { engine, lease } = await leased(t)
+  const service = localService(engine, { workspace: lease.launch!.workspace })
+  const migration = join(lease.launch!.workspace, "supabase/migrations/2_more.sql")
+  const read = t.mock.method(fs, "readFile")
+  syncBuiltinESMExports()
+  t.after(() => {
+    read.mock.restore()
+    syncBuiltinESMExports()
+  })
+  const reads = () => read.mock.calls.filter(({ arguments: [path] }) => String(path).endsWith("supabase/config.toml")).length
+  // As a host says it, through the tool of its worker.
+  const call = await toolsOf(service)
+  for (let i = 0; i < 100; i++) {
+    await call("using", { lease: lease.id })
+    engine.atWork("a")
+  }
+  assert.ok(reads() <= 1, String(reads()))
+  // It repeats what the last answer that handed the database out had found.
+  writeFileSync(migration, "select 1;\n")
+  assert.equal((await service.using(lease.id)).projectChanged, undefined)
+  assert.equal((await service.get(lease.id)).projectChanged, true)
+  assert.ok(reads() > 0, "the reads are counted")
+  assert.match((await service.using(lease.id)).message, CHANGED)
+  // Nor is a project that cannot be read at the moment another one.
+  writeFileSync(join(lease.launch!.workspace, "supabase/migrations/2_again.sql"), "select 1;\n")
+  assert.equal((await service.get(lease.id)).projectChanged, true)
+  rmSync(migration)
+  rmSync(join(lease.launch!.workspace, "supabase/migrations/2_again.sql"))
+  assert.equal((await service.get(lease.id)).projectChanged, undefined)
+  writeFileSync(join(lease.launch!.workspace, "supabase/migrations/1_again.sql"), "select 1;\n")
+  assert.equal((await service.get(lease.id)).projectChanged, undefined)
+})
 
 test("a database that comes back tells of the change when it is ready, whoever brought it back", async (t) => {
   const { engine, lease, beats } = await leased(t)
