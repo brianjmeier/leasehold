@@ -1,6 +1,7 @@
 import { chromeSocket } from "../drivers/index.ts"
 import { pidAlive } from "../system/process.ts"
 import { writeEnv, clearEnv } from "../system/env.ts"
+import { systemMemory } from "../system/memory.ts"
 import { systemPorts } from "../system/ports.ts"
 import { CHROME_PATHS, PLAYWRIGHT_BINARIES } from "../core/chrome.ts"
 // The machine side of the engine: processes, ports, files.
@@ -12,6 +13,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 
 import { fill, type ReadyCheck, type Variant } from "./config.ts"
+import type { Stray } from "../contracts/leases.ts"
 import type { Instance, Runner, Started, Vars } from "./engine/index.ts"
 
 export const MARKER = "LEASEHOLD_INSTANCE"
@@ -253,14 +255,7 @@ export const systemRunner = (opts: { readonly bootId?: string } = {}): Runner =>
 
     memoryMb: async (instance) => {
       if (instance.pgid === null) return null
-      const out = await sh("ps -axo pgid=,rss=", 10_000)
-      if (!out.ok) return null
-      let kb = 0
-      for (const line of out.out.split("\n")) {
-        const [pgid, rss] = line.trim().split(/\s+/)
-        if (Number(pgid) === instance.pgid) kb += Number(rss) || 0
-      }
-      return kb / 1024
+      return systemMemory.groupMb(instance.pgid)
     },
 
     marked: async () => {
@@ -318,12 +313,8 @@ export const systemRunner = (opts: { readonly bootId?: string } = {}): Runner =>
 
 // Processes that look like a pool's resource but carry no leasehold mark: what agents
 // started on their own. Reported for manual review only.
-export const strays = async (
-  pattern: string,
-): Promise<
-  readonly { readonly pid: number; readonly pgid: number; readonly rssMb: number; readonly command: string }[]
-> => {
-  const out = await sh("ps -axww -o pid=,pgid=,rss=,command=", 10_000)
+export const strays = async (pattern: string): Promise<readonly Stray[]> => {
+  const out = await sh("ps -axww -o pid=,pgid=,command=", 10_000)
   if (!out.ok) return []
   const marked = new Set<number>()
   if (existsSync("/proc/self/environ")) {
@@ -336,15 +327,14 @@ export const strays = async (
     }
   }
   const regex = new RegExp(pattern)
-  return out.out
+  const found = out.out
     .split("\n")
-    .map((line) => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line))
+    .map((line) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line))
     .filter((m): m is RegExpExecArray => m !== null)
     .map((m) => ({
       pid: Number(m[1]),
       pgid: Number(m[2]),
-      rssMb: Math.round(Number(m[3]) / 1024),
-      command: m[4] as string,
+      command: m[3] as string,
     }))
     .filter(
       (one) =>
@@ -354,4 +344,9 @@ export const strays = async (
         !one.command.includes("--leasehold-lease=") &&
         one.pid !== process.pid,
     )
+  const memory = await systemMemory.processMb(found.map((one) => one.pid))
+  return found.map((one) => {
+    const mb = memory.get(one.pid)
+    return { ...one, memoryMb: mb === undefined ? null : Math.round(mb) }
+  })
 }

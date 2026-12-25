@@ -11,7 +11,7 @@ import { tendSocket } from "./tend/session.ts"
 import { connect } from "./standalone/client.ts"
 import { standaloneService } from "./standalone/service.ts"
 import { guardCommand } from "./standalone/guard.ts"
-import type { LeaseEvent, LeaseView, PoolView } from "./contracts/leases.ts"
+import type { LeaseEvent, LeaseView, PoolView, Stray } from "./contracts/leases.ts"
 import { defaultMcpOptions } from "./mcp/options.ts"
 import { serveMcp } from "./mcp/server.ts"
 
@@ -320,13 +320,16 @@ const main = async (argv: readonly string[]): Promise<number> => {
     }
     case "strays": {
       const query = values.pool === undefined ? "" : `?pool=${encodeURIComponent(values.pool)}`
-      const found = await client.call<readonly { pid: number; rssMb: number; pool: string; command: string }[]>(
+      const found = await client.call<readonly (Stray & { pool: string })[]>(
         "GET",
         `/strays${query}`,
       )
-      for (const one of found)
-        process.stdout.write(`${one.pool}  ${one.pid}  ${one.rssMb} MB  ${one.command.slice(0, 140)}\n`)
-      process.stdout.write(`${found.length} stray process(es), ${found.reduce((sum, one) => sum + one.rssMb, 0)} MB.\n`)
+      for (const one of found) {
+        const memory = one.memoryMb === null ? "memory unknown" : `${one.memoryMb} MB`
+        process.stdout.write(`${one.pool}  ${one.pid}  ${memory}  ${one.command.slice(0, 140)}\n`)
+      }
+      const total = found.reduce((sum, one) => sum + (one.memoryMb ?? 0), 0)
+      process.stdout.write(`${found.length} stray process(es), ${total} MB.\n`)
       return 0
     }
     case "config": {

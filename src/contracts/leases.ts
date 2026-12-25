@@ -87,9 +87,16 @@ export type PoolView = {
 // Only the fields needed to describe tools are common to every host.
 export type PoolInfo = Pick<PoolView, "name" | "description" | "variants" | "defaultVariant">
 export type Events = { readonly seq: number; readonly events: readonly LeaseEvent[] }
+export type Stray = {
+  readonly pid: number
+  readonly pgid: number
+  // Null when this account may not read it.
+  readonly memoryMb: number | null
+  readonly command: string
+}
 export type Supervisor = {
   sweep(): Promise<{ swept: readonly string[] }>
-  strays(pool?: string): Promise<readonly { pid: number; rssMb: number; command: string }[]>
+  strays(pool?: string): Promise<readonly Stray[]>
 }
 
 export interface LeaseService {

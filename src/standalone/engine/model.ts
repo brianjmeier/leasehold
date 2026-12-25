@@ -81,6 +81,8 @@ export interface Runner extends Ports {
   alive(instance: Instance): boolean
   // A fingerprint of current use: a change, or a number above 0, counts as use.
   activity(variant: Variant, vars: Vars, instance?: Instance): Promise<string | null>
+  // What the instance really takes from the machine, or null when that cannot be read. Never a
+  // number known to be too high: a cap stops the instance on it.
   memoryMb(instance: Instance): Promise<number | null>
   // Instance ids carried by processes on this machine, with their process groups.
   marked(): Promise<ReadonlyMap<string, readonly number[]>>

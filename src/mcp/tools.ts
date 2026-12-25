@@ -250,7 +250,7 @@ export async function leaseTools(client: LeaseService, options: McpOptions) {
               text:
                 found.length === 0
                   ? "No strays."
-                  : `Found ${found.length}, ${found.reduce((sum, one) => sum + one.rssMb, 0)} MB:\n${found.map((one) => `${one.pid} ${one.rssMb} MB ${one.command.slice(0, 160)}`).join("\n")}`,
+                  : `Found ${found.length}, ${found.reduce((sum, one) => sum + (one.memoryMb ?? 0), 0)} MB:\n${found.map((one) => `${one.pid} ${one.memoryMb === null ? "memory unknown" : `${one.memoryMb} MB`} ${one.command.slice(0, 160)}`).join("\n")}`,
               data: found,
             }
           },
