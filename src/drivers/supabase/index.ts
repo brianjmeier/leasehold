@@ -11,9 +11,9 @@ import {
   isInBlock,
   serves,
   signedFor,
-  OWN_NAME,
+  LOGIN_CHECK,
   silentFor,
-  WORK_QUESTION,
+  workQuestion,
 } from "./project.ts"
 import { isRecord, loginAs, NEEDS, type Connect, type Needs } from "./connect.ts"
 import { configure, inspect, inside } from "./files.ts"
@@ -73,9 +73,7 @@ export function needs(variant: string): Needs {
 const createdBy = (record: Saved, path: string): boolean | undefined => record.createdEnvs?.[path] ?? record.createdEnv
 
 async function verifyLogin(project: string, login: string, role = "postgres") {
-  const check =
-    `IFS= read -r PGPASSWORD && export PGPASSWORD PGREQUIREAUTH=scram-sha-256 PGAPPNAME=${OWN_NAME} && exec psql -X -w -h "$(hostname)" -U "$1" -d postgres -Atqc "select session_user"`
-  const name = await run("docker", ["exec", "-i", "supabase_db_" + project, "sh", "-c", check, "sh", role], {
+  const name = await run("docker", ["exec", "-i", "supabase_db_" + project, "sh", "-c", LOGIN_CHECK, "sh", role], {
     input: login + "\n",
     timeout: 10000,
   })
@@ -273,7 +271,7 @@ export async function checkStack(stack: Stack) {
 
 // For how long the client at work in the database has been silent, or null when there is none.
 export const clientSilentFor = async (stack: Stack) =>
-  silentFor(await asAdmin(identity(stack), WORK_QUESTION, 10_000))
+  silentFor(await asAdmin(identity(stack), workQuestion(), 10_000))
 
 export async function stopStack(stack: Stack, keep: boolean) {
   const record = await saved(stack)
