@@ -105,8 +105,14 @@ export function localService(engine: Engine, launch?: Launch, pool?: string): Le
       await engine.waitSettled(id, ms)
       return get(id)
     },
-    using: async (id) => engine.using(id),
-    keep: async (id, keep) => engine.keep(id, keep),
+    using: async (id) => {
+      await engine.compareProject(engine.lease(id))
+      return engine.using(id)
+    },
+    keep: async (id, keep) => {
+      await engine.compareProject(engine.lease(id))
+      return engine.keep(id, keep)
+    },
     release: async (id, why) => engine.release(id, why),
   }
 }

@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs"
 import { basename, dirname, isAbsolute, join, relative } from "node:path"
-import type { LeaseService, LeaseView, PoolInfo } from "../contracts/leases.ts"
+import { projectChangedWords, type LeaseService, type LeaseView, type PoolInfo } from "../contracts/leases.ts"
 import type { McpOptions } from "./options.ts"
 
 type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json }
@@ -145,7 +145,12 @@ export async function leaseTools(client: LeaseService, options: McpOptions) {
           text:
             views.length === 0
               ? "You hold no leases."
-              : views.map((one) => `- ${one.message.split("\n")[0]}`).join("\n"),
+              : views
+                  .map((one) => {
+                    const [first] = one.message.split("\n")
+                    return `- ${first}${one.projectChanged ? "\n  " + projectChangedWords(one.id) : ""}`
+                  })
+                  .join("\n"),
           data: views,
         }
       },

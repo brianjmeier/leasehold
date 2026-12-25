@@ -1,4 +1,4 @@
-import type { LeaseView, PoolView } from "../../contracts/leases.ts"
+import { projectChangedWords, type LeaseView, type PoolView } from "../../contracts/leases.ts"
 import { ANSWER_WITHIN_MS } from "../../core/policy.ts"
 import { fill, type Config } from "../config.ts"
 import { isActive, keptBy, varsOf, RUNNING, type Instance, type Lease, type State } from "./model.ts"
@@ -84,16 +84,14 @@ export class Views {
   ): string {
     const what = `${lease.variant} ${lease.pool}`
     const pool = this.config.pools[lease.pool]
-    const changed = !lease.projectChanged
-      ? ""
-      : `\nYour project changed since this database was made. It is as it was, without the newer migrations, seeds and settings. Apply them to it yourself, or release lease ${lease.id} and ask again for a fresh one: releasing it deletes this database and its data.`
+    const changed = lease.projectChanged ? "\n" + projectChangedWords(lease.id) : ""
     if (lease.state === "queued" && instance?.state === "stopping") {
       const why = instance.cleanupWhy === undefined ? "" : ` That keeps failing (${instance.cleanupWhy}), and is tried again.`
-      return `Lease ${lease.id}: your ${what} waits for its earlier containers to close.${why} You will be told when it is ready; do not start one yourself.`
+      return `Lease ${lease.id}: your ${what} waits for its earlier containers to close.${why} You will be told when it is ready; do not start one yourself.${changed}`
     }
     if (lease.state === "queued") {
       const most = this.state.limits?.[lease.pool] ?? pool?.maxRunning ?? 0
-      return `Lease ${lease.id}: your ${what} waits for room (${this.running(lease.pool)} of ${most} running, you are number ${position} in line). You will be told when it is ready; do not start one yourself.`
+      return `Lease ${lease.id}: your ${what} waits for room (${this.running(lease.pool)} of ${most} running, you are number ${position} in line). You will be told when it is ready; do not start one yourself.${changed}`
     }
     if (lease.state === "starting")
       return `Lease ${lease.id}: your ${what} is starting. You will be told when it is ready; wait for it rather than starting one yourself.${changed}`

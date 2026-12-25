@@ -142,4 +142,19 @@ test("a stopped database says how long it has been stopped and what it takes on 
   assert.equal(view().stoppedForMs, 5 * HOUR)
 })
 
+for (const how of ["fails", "hangs"] as const)
+  test(`a size reading that ${how} does not keep a database from being stopped`, async (t) => {
+    const one = leaseholds(t)
+    const { engine, ask, beat, holding } = one.open("home")
+    const lease = engine.lease(await ask("a"))
+    await engine.drain()
+    one.sizeReading(how)
+    const from = performance.now()
+    for (const span of [HOUR, HOUR, 10 * MINUTE]) await beat(span)
+    assert.deepEqual([lease.state, one.running(), holding()], ["stopped", [], 0])
+    assert.ok(performance.now() - from < 10_000, "nor for long")
+    assert.equal(engine.view(lease).diskMb, undefined)
+    assert.match(engine.view(lease).message, /its data is deleted in/)
+  })
+
 type Runner = ReturnType<ReturnType<typeof leaseholds>["open"]>["runner"]

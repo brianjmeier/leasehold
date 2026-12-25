@@ -37,6 +37,13 @@ export async function prepare(ask: LeaseAsk, pool: Options): Promise<LeaseAsk> {
   return { ...ask, launch }
 }
 
+// What the project of a launch is now, or null while it cannot be read.
+export const digestOf = (launch: Launch, variant: string): Promise<string | null> =>
+  inspect(launch, needs(variant)).then(
+    ({ digest }) => digest,
+    () => null,
+  )
+
 export async function chromeSocket(port: number) {
   const response = await fetch("http://127.0.0.1:" + port + "/json/version", {
     signal: AbortSignal.timeout(3000),

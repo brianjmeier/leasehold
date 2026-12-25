@@ -41,6 +41,7 @@ export type Held = {
   spec?: { needs: string }
   why?: string
   waits?: { ahead: number } | null
+  projectChanged?: boolean
   connect?: {
     url?: string
     cdpUrl?: string

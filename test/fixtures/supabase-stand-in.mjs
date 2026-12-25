@@ -101,11 +101,16 @@ if (args[0] === "create-role") {
   for (const server of Object.values(servers)) server.roles[args[1]] = args[2]
   save()
 }
+const size = said("size")[0]
 if (args[0] === "exec") {
   if (servers[args[2].slice("supabase_db_".length)].lost) fail("container is not running")
   const { roles } = servers[args[2].slice("supabase_db_".length)]
   const said = readFileSync(0, "utf8")
-  if (args[3] === "du") {
+  if (args[3] === "du" && size === "fails") fail("du: cannot read directory")
+  else if (args[3] === "du" && size === "hangs") {
+    rmdirSync(lock)
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0)
+  } else if (args[3] === "du") {
     console.log("46080\t/var/lib/postgresql/data")
   } else if (args[3] === "sh") {
     const role = args.at(-1)

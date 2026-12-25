@@ -116,6 +116,8 @@ export function machine(t: TestContext) {
     clientSilentFor: (ms: number | null | "fails") => writeFileSync(join(programs, "work"), String(ms ?? "")),
     // How often it was asked.
     looks: () => linesOf("looks").length,
+    // Reading what a database takes on disk goes wrong from now on.
+    sizeReading: (how: "fails" | "hangs") => writeFileSync(join(programs, "size"), how + "\n"),
     // The commands of the Supabase CLI that fail from now on.
     failing: (...commands: string[]) => writeFileSync(join(programs, "failing"), commands.join("\n")),
   }
