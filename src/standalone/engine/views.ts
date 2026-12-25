@@ -1,9 +1,12 @@
 import type { LeaseView, PoolView } from "../../contracts/leases.ts"
 import { ANSWER_WITHIN_MS } from "../../core/policy.ts"
 import { fill, type Config } from "../config.ts"
-import { isActive, stoppedKeptMs, varsOf, RUNNING, type Instance, type Lease, type State } from "./model.ts"
+import { isActive, keptBy, varsOf, RUNNING, type Instance, type Lease, type State } from "./model.ts"
+
+const DAY = 24 * 3_600_000
 
 export const duration = (ms: number): string => {
+  if (ms >= 2 * DAY) return `${Math.round((ms / DAY) * 10) / 10} days`
   if (ms >= 3_600_000) return `${Math.round(ms / 360_000) / 10} h`
   if (ms >= 60_000) return `${Math.round(ms / 60_000)} min`
   return `${Math.max(1, Math.round(ms / 1000))} s`
@@ -24,6 +27,20 @@ export class Views {
     return lease.instance === null ? null : (this.state.instances[lease.instance] ?? null)
   }
 
+  stoppedFor(lease: Lease): number {
+    return lease.stopped === undefined ? 0 : Math.max(0, this.now() - lease.stopped.at)
+  }
+
+  // What becomes of the data of a stopped lease, and what it takes meanwhile.
+  private keptWords(lease: Lease): string {
+    const pool = this.config.pools[lease.pool]
+    const data = `its data${lease.diskMb === undefined ? "" : ` (${lease.diskMb} MB)`}`
+    const kept = pool === undefined ? null : keptBy(this.state, lease, pool)
+    return kept?.by === "nobody"
+      ? `${data} is deleted in ${duration(Math.max(0, kept.until - this.now()))} unless you ask for it again`
+      : `${data} is kept until you release it or end`
+  }
+
   view(lease: Lease): LeaseView {
     const pool = this.config.pools[lease.pool]
     const instance = this.instanceOf(lease)
@@ -38,6 +55,8 @@ export class Views {
     return {
       id: lease.id,
       ...(lease.projectChanged ? { projectChanged: true } : {}),
+      ...(lease.state === "stopped" ? { stoppedForMs: this.stoppedFor(lease) } : {}),
+      ...(lease.state === "stopped" && lease.diskMb !== undefined ? { diskMb: lease.diskMb } : {}),
       ...(lease.launch?.label ? { label: lease.launch.label } : {}),
       ...(outputs && instance?.driver === "chrome" ? { profileDir: instance.workdir + "/profile" } : {}),
       ...(outputs && instance?.checkout ? { checkout: instance.checkout } : {}),
@@ -83,7 +102,7 @@ export class Views {
     if (lease.state === "released")
       return `Lease ${lease.id}: your ${what} was released${lease.reason === null ? "" : ` (${lease.reason})`}. Ask again if you still need one.`
     if (lease.state === "stopped")
-      return `Lease ${lease.id}: your ${what} was stopped${lease.reason === null ? "" : ` (${lease.reason})`}; its data is kept${pool === undefined ? "" : ` for ${duration(stoppedKeptMs(pool))}`}. Say you are using it (or ask again) to bring it back, and release it when you no longer need it, which deletes its data.${changed}`
+      return `Lease ${lease.id}: your ${what} was stopped${this.stoppedFor(lease) < 60_000 ? "" : ` ${duration(this.stoppedFor(lease))} ago`}${lease.reason === null ? "" : ` (${lease.reason})`}; ${this.keptWords(lease)}. Say you are using it (or ask again) to bring it back, and release it when you no longer need it, which deletes its data.${changed}`
     if (instance === null || pool === undefined) return `Lease ${lease.id} is ready.`
     const variant = pool.variants[lease.variant]
     const vars = { ...varsOf(instance, lease), ...instance.outputs }

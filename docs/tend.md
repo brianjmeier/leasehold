@@ -72,6 +72,19 @@ Exactly one side says it for each holder:
   before its lease ends. A database that was stopped keeps its data and comes back
   with `lease`.
 
+A stopped database keeps its data until its holder ends or releases it. Tend
+releases what an ended Tendy held. A Tendy that Tend has not named for thirty days
+is forgotten and its stopped databases are deleted. Only days on which Tend runs
+count, so a machine that is off forgets nobody.
+
+If you remove Tend for good, nothing runs that could delete them. Release them
+yourself with its state folder, which is `leasehold` in Tend's data folder:
+
+```sh
+LEASEHOLD_HOME="$TEND_DATA/leasehold" leasehold list
+LEASEHOLD_HOME="$TEND_DATA/leasehold" leasehold release LEASE
+```
+
 Use `held` and `lease_wait` to poll for changes. The bridge omits standalone
 administrator tools, notifications and idle countdowns.
 

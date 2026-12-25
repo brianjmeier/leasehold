@@ -22,6 +22,11 @@ export type Lease = {
   sparedUntil: number
   // Its holder asked again after the project had changed.
   projectChanged?: true
+  // When it was stopped, by the clock and by the time somebody watched since.
+  stopped?: { readonly at: number; since: number }
+  diskMb?: number
+  // The process of its holder, told from a later one with the same id.
+  process?: string
 }
 
 export type InstanceState = "starting" | "ready" | "stopping" | "stopped" | "failed"
@@ -57,6 +62,8 @@ export type State = {
   limits?: Record<string, number>
   // When the timer last ticked. None in what versions before this field saved.
   beatAt?: number
+  // When a host last named a holder of its own that it vouches for, by holder.
+  named?: Record<string, number>
   // The latest stretches nobody watched, by when each ended.
   unseen?: { readonly until: number; readonly ms: number }[]
   leases: Record<string, Lease>
@@ -80,6 +87,8 @@ export interface Runner extends Ports {
   now(): number
   bootId(): string
   holderAlive(pid: number): boolean
+  // What tells each process from a later one with its id. Leaves out those that cannot be told.
+  processes(pids: readonly number[]): Promise<ReadonlyMap<number, string>>
   freePort(): Promise<number>
   // Starts the variant and waits until its ready check passes, or fails.
   start(instance: Instance, variant: Variant, vars: Vars): Promise<Started>
@@ -108,8 +117,20 @@ export const RUNNING: readonly InstanceState[] = ["starting", "ready", "stopping
 
 const DAY = 24 * 3_600_000
 
-// How long a lease that was stopped keeps its data for a holder who does not come back.
-export const stoppedKeptMs = (pool: Pool): number => Math.max(DAY, pool.idleMs * 2)
+// A host that runs names its holders all the time. One it does not name for this long, it forgot.
+export const HOST_FORGOT_MS = 30 * DAY
+
+// What ends a stopped lease, and with it its data, when its holder neither comes back nor ends.
+export type Kept =
+  // Its process or its host tells when the holder ends.
+  | { readonly by: "holder" }
+  // Nothing else would ever end it.
+  | { readonly by: "nobody"; readonly until: number }
+
+export const keptBy = (state: State, lease: Lease, pool: Pool): Kept => {
+  if (lease.holder.pid !== null || state.named?.[lease.holder.id] !== undefined) return { by: "holder" }
+  return { by: "nobody", until: (lease.stopped?.since ?? lease.usedAt) + Math.max(DAY, pool.idleMs * 2) }
+}
 
 export const isActive = (lease: Lease): boolean => ACTIVE.includes(lease.state)
 export const isLive = (lease: Lease): boolean =>

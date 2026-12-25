@@ -1,11 +1,20 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { Client } from "@modelcontextprotocol/client"
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
+
+const until = async (check: () => boolean, what: string) => {
+  for (let i = 0; i < 200; i++) {
+    if (check()) return
+    await delay(50)
+  }
+  assert.fail("not in time: " + what)
+}
 
 test("supervised and standalone share tools, ownership, queue and live-process recovery", async () => {
   const home = mkdtempSync(join(tmpdir(), "lh-worker-"))
@@ -70,6 +79,8 @@ test("supervised and standalone share tools, ownership, queue and live-process r
     const a = await call("a", "lease", { pool: "test", waitMs: 7000 })
     assert.equal(a.state, "ready")
     const b = await call("b", "lease", { pool: "test" })
+    for (const host of [{ owner: "guest", temporary: true }, { owner: "board", summary: true }])
+      await c.callTool({ name: "held", arguments: {}, _meta: { "leasehold.dev/host": { ...host, pool: "test" } } })
     assert.equal(b.state, "queued")
     const denied = await c.callTool({
       name: "release",
@@ -78,6 +89,10 @@ test("supervised and standalone share tools, ownership, queue and live-process r
     })
     assert.equal(denied.isError, true)
     await call("a", "keep", { lease: a.id, keep: true })
+    await until(() => {
+      const { named } = JSON.parse(readFileSync(join(home, "state.json"), "utf8")) as { named?: object }
+      return JSON.stringify(Object.keys(named ?? {})) === '["a","b"]'
+    }, "the host vouches for the holders it names, and not for a guest or the board")
     await c.close()
     c = await open()
     const again = await call("a", "lease", { pool: "test", waitMs: 7000 })

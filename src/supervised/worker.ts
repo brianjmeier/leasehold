@@ -40,6 +40,8 @@ export async function runWorker(home: string) {
     const host = object(meta) && object(meta["leasehold.dev/host"]) ? meta["leasehold.dev/host"] : {}
     const owner = typeof host.owner === "string" ? host.owner : defaults.holder.id
     const pool = typeof host.pool === "string" ? host.pool : undefined
+    // The host says when a holder of its own has ended. A guest's leases end with the host's process.
+    if (typeof host.owner === "string" && host.owner !== "board" && host.temporary !== true) engine.vouch(host.owner)
     if (pool && typeof host.limit === "number") engine.limit(pool, host.limit)
     const launch =
       object(host.launch) && typeof host.launch.workspace === "string" ? (host.launch as Launch) : undefined
@@ -60,7 +62,7 @@ export async function runWorker(home: string) {
             text: "Pool inventory",
             data: [...latest.values()]
               .filter((row) => row.state !== "released")
-              .map(({ id, holder, state, variant, keep, position, port, label }) => ({
+              .map(({ id, holder, state, variant, keep, position, port, label, stoppedForMs, diskMb }) => ({
                 id,
                 owner: holder.id,
                 state,
@@ -69,6 +71,8 @@ export async function runWorker(home: string) {
                 position,
                 port,
                 label: label ?? null,
+                stoppedForMs: stoppedForMs ?? null,
+                diskMb: diskMb ?? null,
               })),
           }),
         }))

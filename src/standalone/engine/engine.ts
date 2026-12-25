@@ -1,4 +1,4 @@
-import { isMissing, stopStack, clientSilentFor, checkStack } from "../../drivers/supabase/index.ts"
+import { isMissing, stopStack, clientSilentFor, checkStack, diskMb } from "../../drivers/supabase/index.ts"
 import { chromeSocket } from "../../drivers/index.ts"
 import { placement } from "./placement.ts"
 import { orphanSweep } from "./sweep.ts"
@@ -12,7 +12,8 @@ import {
   instancePrefix,
   isActive,
   isLive,
-  stoppedKeptMs,
+  keptBy,
+  HOST_FORGOT_MS,
   varsOf,
   RUNNING,
   LeaseError,
@@ -261,6 +262,11 @@ export class Engine {
     if (mine.length > 0) this.changed()
   }
 
+  // A host names a holder of its own, which it will say has ended when it does.
+  vouch(holder: string): void {
+    this.state.named = { ...this.state.named, [holder]: this.runner.now() }
+  }
+
   keep(id: string, keep: boolean): LeaseView {
     const lease = this.lease(id)
     if (isActive(lease)) {
@@ -300,7 +306,9 @@ export class Engine {
     lease.state = state
     lease.reason = reason
     lease.asked = null
-    if (state !== "stopped") lease.endedAt = this.runner.now()
+    const now = this.runner.now()
+    if (state === "stopped") lease.stopped = { at: now, since: now }
+    else lease.endedAt = now
     if (lease.envFile !== null) this.background(this.runner.clearEnv(lease.envFile, lease.id))
     // The lease's folder says what there is to clean up. Whoever takes the instance down removes it, last.
     if (state !== "stopped" && (instance === null || instance.state === "stopped")) {
@@ -508,6 +516,7 @@ export class Engine {
       try {
         const owner = this.state.leases[instance.leaseId]
         const keep = !!owner && isActive(owner)
+        if (keep) owner.diskMb = await diskMb(instance).catch(() => owner.diskMb)
         await stopStack(instance, keep)
         if (keep && !isActive(owner)) await stopStack(instance, false)
         if (!owner || !isActive(owner)) await this.runner.removeDir(instance.workdir)
@@ -638,15 +647,43 @@ export class Engine {
       if (!isActive(lease)) continue
       lease.usedAt = later(lease.usedAt)
       if (lease.asked !== null) lease.asked = { ...lease.asked, at: later(lease.asked.at) }
+      if (lease.stopped) lease.stopped.since = later(lease.stopped.since)
       const spareMs = this.config.pools[lease.pool]?.contention?.spareMs ?? 0
       lease.sparedUntil = Math.min(lease.sparedUntil, now + spareMs)
     }
+    for (const [holder, at] of Object.entries(this.state.named ?? {})) this.state.named![holder] = later(at)
     for (const instance of Object.values(this.state.instances)) {
       if (instance.cleanupAt !== undefined)
         instance.cleanupAt = Math.min(instance.cleanupAt, now + CLEANUP_AT_MOST_MS)
       if (instance.emptySince !== null) instance.emptySince = Math.min(instance.emptySince, now)
     }
     this.lastSweep = Math.min(this.lastSweep, now)
+  }
+
+  // An id is given to another process once its own has ended, at the latest after a restart of the machine.
+  private async endReplaced(): Promise<void> {
+    const held = Object.values(this.state.leases).filter((one) => isActive(one) && one.holder.pid !== null)
+    const found = await this.runner.processes([...new Set(held.map((one) => one.holder.pid!))])
+    for (const lease of held) {
+      const process = found.get(lease.holder.pid!)
+      if (process === undefined || !isActive(lease)) continue
+      lease.process ??= process
+      if (lease.process !== process)
+        this.end(lease, "released", `its holder (pid ${lease.holder.pid}) exited`, "reaped")
+    }
+  }
+
+  // The word of a host that no longer names its holder is worth nothing after a while. Only time in
+  // which Leasehold runs counts, and it runs under its host: one that is off forgets nobody.
+  private forget(now: number): void {
+    for (const [holder, at] of Object.entries(this.state.named ?? {})) {
+      if (now - at < HOST_FORGOT_MS) continue
+      delete this.state.named![holder]
+      const why = `its host has not named its holder for ${duration(HOST_FORGOT_MS)}`
+      for (const lease of Object.values(this.state.leases))
+        if (lease.holder.id === holder && lease.holder.pid === null && lease.state === "stopped")
+          this.end(lease, "released", why, "reaped")
+    }
   }
 
   // How much of the last stretch of time somebody watched.
@@ -731,19 +768,25 @@ export class Engine {
         }
       }
     }
+    const sweeps = now - this.lastSweep >= this.config.sweepEveryMs
+    if (sweeps) await this.endReplaced()
+    this.forget(now)
     for (const lease of Object.values(this.state.leases)) {
       if (!isActive(lease)) continue
       const pool = this.config.pools[lease.pool]
       if (lease.holder.pid !== null && !this.runner.holderAlive(lease.holder.pid))
         this.end(lease, "released", `its holder (pid ${lease.holder.pid}) exited`, "reaped")
       else if (pool === undefined) this.end(lease, "failed", "its pool is no longer in the config", "failed")
-      else if (lease.state === "stopped" && now - lease.usedAt >= stoppedKeptMs(pool))
-        this.end(lease, "released", `stopped and unused for ${duration(now - lease.usedAt)}`, "reaped")
+      else if (lease.state === "stopped") {
+        const kept = keptBy(this.state, lease, pool)
+        const why = `stopped for ${duration(this.views.stoppedFor(lease))}, and nobody came back`
+        if (kept.by === "nobody" && now >= kept.until) this.end(lease, "released", why, "reaped")
+      }
     }
     this.askTheQuiet(now, busy)
     this.settleInstances()
     this.admitAll()
-    if (now - this.lastSweep >= this.config.sweepEveryMs) {
+    if (sweeps) {
       this.lastSweep = now
       await this.sweep()
     }
