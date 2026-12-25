@@ -5,7 +5,7 @@ import { orphanSweep } from "./sweep.ts"
 import { randomBytes } from "node:crypto"
 import { join } from "node:path"
 import type { Asked, EventKind, LeaseAsk, LeaseView, PoolView } from "../../contracts/leases.ts"
-import { hasCapacity, idleAction, leastRecentlyUsed } from "../../core/policy.ts"
+import { hasCapacity, idleAction, leastRecentlyUsed, MINUTE } from "../../core/policy.ts"
 import { fill, type Config, type Pool, type Variant } from "../config.ts"
 import { Journal } from "./events.ts"
 import {
@@ -27,7 +27,7 @@ const database = (i: Instance): i is Instance & { leaseId: string; launch: NonNu
   i.driver === "supabase" && !!i.leaseId && !!i.launch
 
 const DAY = 24 * 3_600_000
-const CLEANUP_AT_MOST_MS = 60_000
+const CLEANUP_AT_MOST_MS = MINUTE
 const mint = (prefix: string): string => `${prefix}-${randomBytes(4).toString("hex")}`
 
 export class Engine {
@@ -58,6 +58,8 @@ export class Engine {
     this.placement = placement(state, runner)
     this.journal = new Journal(state, () => runner.now())
     this.sweepOrphans = orphanSweep(config, state, runner)
+    // With nothing leased yet, the watch over idle time starts here.
+    if (Object.keys(state.leases).length === 0) state.beatAt ??= runner.now()
     for (const lease of Object.values(state.leases)) {
       lease.asked ??= null
       lease.sparedUntil ??= 0
@@ -219,15 +221,20 @@ export class Engine {
     return this.view(lease)
   }
 
-  // The holder says it still uses its lease: it counts as use, answers a contention ask,
-  // and brings a stopped lease back.
+  // Use of a lease, whoever saw it, is also the answer when its holder was asked for it.
+  private used(lease: Lease, now: number): void {
+    lease.usedAt = Math.max(now, lease.usedAt)
+    lease.asked = null
+  }
+
+  // The holder says it still uses its lease: it counts as use, and brings a stopped lease back.
   using(id: string): LeaseView {
     const lease = this.lease(id)
     if (!isActive(lease)) return this.view(lease)
     const now = this.runner.now()
-    lease.usedAt = now
-    if (lease.asked !== null) {
-      lease.asked = null
+    const asked = lease.asked !== null
+    this.used(lease, now)
+    if (asked) {
       const contention = this.config.pools[lease.pool]?.contention
       if (contention != null) lease.sparedUntil = now + contention.spareMs
     }
@@ -245,9 +252,8 @@ export class Engine {
   keep(id: string, keep: boolean): LeaseView {
     const lease = this.lease(id)
     if (isActive(lease)) {
-      if (keep) lease.asked = null
       lease.keep = keep
-      lease.usedAt = this.runner.now()
+      this.used(lease, this.runner.now())
       this.changed()
     }
     return this.view(lease)
@@ -604,8 +610,32 @@ export class Engine {
     }
   }
 
+  // Idle time passes while somebody watches. While the machine slept, while no Leasehold ran and
+  // when the clock jumped nobody did, so all but an ordinary beat of it is taken out of every wait.
+  private leaveOutUnseen(now: number): void {
+    const passed = Math.max(0, now - (this.state.beatAt ?? 0))
+    const unseen = Math.max(0, passed - Math.max(MINUTE, 3 * this.config.tickMs))
+    this.state.beatAt = now
+    // A clock set back would leave some of these ahead of it, waiting for a time that is far off.
+    const later = (at: number): number => Math.min(now, at + unseen)
+    for (const lease of Object.values(this.state.leases)) {
+      if (!isActive(lease)) continue
+      lease.usedAt = later(lease.usedAt)
+      if (lease.asked !== null) lease.asked = { ...lease.asked, at: later(lease.asked.at) }
+      const spareMs = this.config.pools[lease.pool]?.contention?.spareMs ?? 0
+      lease.sparedUntil = Math.min(lease.sparedUntil, now + spareMs)
+    }
+    for (const instance of Object.values(this.state.instances)) {
+      if (instance.cleanupAt !== undefined)
+        instance.cleanupAt = Math.min(instance.cleanupAt, now + CLEANUP_AT_MOST_MS)
+      if (instance.emptySince !== null) instance.emptySince = Math.min(instance.emptySince, now)
+    }
+    this.lastSweep = Math.min(this.lastSweep, now)
+  }
+
   private async beat(): Promise<void> {
     const now = this.runner.now()
+    this.leaveOutUnseen(now)
     for (const instance of Object.values(this.state.instances)) {
       if (
         database(instance) &&
@@ -641,7 +671,7 @@ export class Engine {
           continue
         }
         if (seen === "1" || (instance.activity !== null && seen !== instance.activity))
-          for (const lease of this.leasesOn(instance)) lease.usedAt = Math.max(now, lease.usedAt)
+          for (const lease of this.leasesOn(instance)) this.used(lease, now)
         instance.activity = seen
         continue
       }
@@ -672,11 +702,7 @@ export class Engine {
           const counted = /^\d+$/.test(seen)
             ? Number(seen) > 0
             : instance.activity !== null && seen !== instance.activity
-          if (counted)
-            for (const lease of this.leasesOn(instance)) {
-              lease.usedAt = Math.max(now, lease.usedAt)
-              lease.asked = null
-            }
+          if (counted) for (const lease of this.leasesOn(instance)) this.used(lease, now)
           instance.activity = seen
         }
       }

@@ -108,6 +108,20 @@ test("a lease that waits for its own containers asks nobody to make room", async
   assert.equal(engine.lease(b).asked?.for, c)
 })
 
+test("a cleanup is tried again soon after the clock was set back", async (t) => {
+  const one = leaseholds(t)
+  const { engine, ask, beat, pass, runner } = one.open("home")
+  await ask("a")
+  await engine.drain()
+  one.failing("stop")
+  await pass(3 * 3_600_000)
+  one.failing()
+  runner.clock -= 365 * 24 * 3_600_000
+  await beat()
+  await beat()
+  assert.deepEqual(one.running(), [])
+})
+
 for (const notice of ["the holder's own look", "the beat"])
   test(`a database that died holds its slot until the rest of its stack is gone, noticed by ${notice}`, async (t) => {
     const one = leaseholds(t)
