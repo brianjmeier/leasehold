@@ -8,7 +8,7 @@ import { parseArgs } from "node:util"
 import { defaultConfigPath, defaultHome, loadConfig } from "./standalone/config.ts"
 import { tendClient } from "./tend/service.ts"
 import { tendSocket } from "./tend/session.ts"
-import { connect } from "./standalone/client.ts"
+import { connect, sayAtWork } from "./standalone/client.ts"
 import { standaloneService } from "./standalone/service.ts"
 import { guardCommand } from "./standalone/guard.ts"
 import type { LeaseEvent, LeaseView, PoolView, Stray } from "./contracts/leases.ts"
@@ -27,13 +27,14 @@ Clients share a local daemon that starts on demand.
   leasehold daemon                     run the machine's daemon in the foreground
   leasehold lease POOL [VARIANT] [--env-file F] [--keep] [--wait-ms N] [--holder ID] [--holder-pid N] [--json]
   leasehold wait LEASE [--wait-ms N]   wait until a lease is ready or failed (exit 0 ready)
-  leasehold using LEASE                say it is still in use (and bring a stopped one back)
-  leasehold keep LEASE [--off]         keep it from idle reclaim, or stop keeping it
+  leasehold using LEASE                say you still need it (and bring a stopped one back)
+  leasehold keep LEASE [--off]         hold it without being asked for it, or end that
   leasehold release LEASE | --holder ID
   leasehold list [--all] [--pool P] [--holder ID] [--json]
   leasehold pools [--json]
   leasehold events [--follow] [--holder ID]
   leasehold guard [--command CMD]      check a command or a PreToolUse hook on stdin
+        [--holder ID]                  and say that this holder is at work
   leasehold sweep                      kill marked processes no lease owns
   leasehold strays [--pool P]          list processes started outside Leasehold
   leasehold config                     print the parsed config
@@ -301,8 +302,8 @@ const main = async (argv: readonly string[]): Promise<number> => {
         tool_input?: { command?: unknown }
       }
       const cmd = typeof hook.tool_input?.command === "string" ? hook.tool_input.command : null
-      if (cmd === null) return 0
-      const refused = guardCommand(config, cmd)
+      const refused = cmd === null ? null : guardCommand(config, cmd)
+      if (values.holder !== undefined && !socket) await sayAtWork(values.holder)
       if (refused !== null)
         process.stdout.write(
           `${JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: refused.say } })}\n`,

@@ -1,5 +1,6 @@
-// Pi extension: refuses direct launches of what leasehold lends, and tells the agent
-// when its leases change (ready, reclaimed, asked to give one back).
+// Pi extension: refuses direct launches of what leasehold lends, tells the agent when its
+// leases change (ready, reclaimed, asked to give one back), and tells leasehold that the
+// agent is at work, so that it is not asked in the middle of it.
 //
 // Pi connects to the MCP server separately through its mcp.json entry.
 //   "leasehold": { "command": "leasehold", "args": ["mcp"] }
@@ -12,7 +13,7 @@ import { hostname } from "node:os"
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 
 import { tendSocket } from "../../src/tend/session.ts"
-import { connect } from "../../src/standalone/client.ts"
+import { connect, sayAtWork } from "../../src/standalone/client.ts"
 import { defaultConfigPath, loadConfig, type Config } from "../../src/standalone/config.ts"
 import { guardCommand } from "../../src/standalone/guard.ts"
 import type { LeaseEvent } from "../../src/contracts/leases.ts"
@@ -43,14 +44,18 @@ export default function leasehold(pi: ExtensionAPI) {
     return config
   }
 
+  const standalone = !tendSocket(false)
+
   pi.on("tool_call", async (event: { toolName: string; input: Record<string, unknown> }) => {
+    // Not awaited: no tool waits for it.
+    if (standalone) void sayAtWork(holder)
     if (event.toolName !== "bash" || typeof event.input.command !== "string") return undefined
     const loaded = currentConfig()
     const refused = loaded === null ? null : guardCommand(loaded, event.input.command)
     return refused === null ? undefined : { block: true, reason: refused.say }
   })
 
-  if (tendSocket(false)) return
+  if (!standalone) return
   const client = connect()
 
   const follow = async (): Promise<void> => {

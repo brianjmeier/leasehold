@@ -3,7 +3,7 @@
     "PreToolUse": [
       {
         "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "leasehold guard" }]
+        "hooks": [{ "type": "command", "command": "leasehold guard --holder \"$(hostname):pid:$PPID\"" }]
       }
     ],
     "SessionEnd": [

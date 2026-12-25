@@ -29,6 +29,19 @@ export const spawnDaemon = (home: string, socket = socketPath(home)): void => {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
+const HEARD_WITHIN_MS = 100
+
+// Tells a daemon that already runs that the holder is at work. Nobody waits longer for it than
+// this, and it starts none: what is said once is said again before the next command.
+export const sayAtWork = (holder: string, socket = socketPath(defaultHome())): Promise<void> =>
+  Promise.race([
+    once(socket, "POST", `/holders/${encodeURIComponent(holder)}/using`, undefined, HEARD_WITHIN_MS),
+    new Promise((resolve) => setTimeout(resolve, HEARD_WITHIN_MS).unref()),
+  ]).then(
+    () => undefined,
+    () => undefined,
+  )
+
 export const connect = (
   opts: { readonly home?: string; readonly socket?: string; readonly autostart?: boolean } = {},
 ): Client => {
