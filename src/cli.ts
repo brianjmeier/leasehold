@@ -10,6 +10,7 @@ import { hearAtWork, tendClient } from "./tend/service.ts"
 import { tendSocket } from "./tend/session.ts"
 import { connect, sayAtWork } from "./standalone/client.ts"
 import { standaloneService } from "./standalone/service.ts"
+import { duration } from "./standalone/engine/views.ts"
 import { guardCommand } from "./standalone/guard.ts"
 import type { LeaseEvent, LeaseView, PoolView, Stray } from "./contracts/leases.ts"
 import { defaultMcpOptions } from "./mcp/options.ts"
@@ -254,7 +255,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
       else
         for (const one of views)
           process.stdout.write(
-            `${one.id}  ${one.pool}/${one.variant}  ${one.state.padEnd(8)}  ${one.holder.label ?? one.holder.id}${one.port === null ? "" : `  :${one.port}`}${one.idleLeftMs === null ? "" : `  idle in ${Math.round(one.idleLeftMs / 60_000)} min`}${one.reason === null ? "" : `  (${one.reason})`}\n`,
+            `${one.id}  ${one.pool}/${one.variant}  ${one.state.padEnd(8)}  ${one.holder.label ?? one.holder.id}${one.port === null ? "" : `  :${one.port}`}${one.idleLeftMs === null ? "" : `  idle in ${Math.round(one.idleLeftMs / 60_000)} min`}${one.stoppedForMs === undefined ? "" : `  for ${duration(one.stoppedForMs)}`}${one.diskMb === undefined ? "" : `  ${one.diskMb} MB`}${one.reason === null ? "" : `  (${one.reason})`}\n`,
           )
       return 0
     }

@@ -285,6 +285,15 @@ export async function checkStack(stack: Stack) {
 export const clientSilentFor = async (stack: Stack) =>
   silentFor(await asAdmin(identity(stack), workQuestion(), 10_000))
 
+// What the data of a running database takes on disk. Read inside, since Docker adds up every volume it has.
+export async function diskMb(stack: Stack): Promise<number> {
+  const du = ["du", "-sk", "/var/lib/postgresql/data"]
+  const said = await run("docker", ["exec", "-i", "supabase_db_" + identity(stack), ...du], { timeout: 10_000 })
+  const kb = Number(/^\d+/.exec(said)?.[0] ?? NaN)
+  if (!Number.isFinite(kb)) throw new Error("Cannot read the size of the database")
+  return Math.round(kb / 1024)
+}
+
 export async function stopStack(stack: Stack, keep: boolean) {
   const record = await saved(stack)
   if (!record) return

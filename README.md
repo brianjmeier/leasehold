@@ -320,8 +320,12 @@ identifiers belonging to this state directory. Some protected macOS executables
 hide environment markers. A sweep can miss those after a crash. Check
 `leasehold strays` for possible leftovers before manually stopping any processes.
 
-A stopped dedicated lease keeps its data until release, holder exit or expiry after
-the greater of 24 hours and twice the idle limit. Use disposable databases. Adapt
+A stopped lease keeps its data for as long as its holder lives, however long it
+rests. Its process, or the host that named it, tells when it has ended. A holder
+with neither is given a day, or twice the idle limit if that is longer, since
+nothing else would ever end its lease. `held` and `leasehold list` show how long a
+database has been stopped, what it takes on disk and what will become of it. A
+stopped one takes no room in its pool. Use disposable databases. Adapt
 the Docker and Supabase examples to an isolated development project before use.
 
 ## Embedded TypeScript API

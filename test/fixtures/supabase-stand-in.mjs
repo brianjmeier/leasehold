@@ -105,7 +105,9 @@ if (args[0] === "exec") {
   if (servers[args[2].slice("supabase_db_".length)].lost) fail("container is not running")
   const { roles } = servers[args[2].slice("supabase_db_".length)]
   const said = readFileSync(0, "utf8")
-  if (args[3] === "sh") {
+  if (args[3] === "du") {
+    console.log("46080\t/var/lib/postgresql/data")
+  } else if (args[3] === "sh") {
     const role = args.at(-1)
     if (roles[role] !== said.trim()) fail(`password authentication failed for user "${role}"`)
     console.log(role)

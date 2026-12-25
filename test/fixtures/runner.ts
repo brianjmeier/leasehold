@@ -5,6 +5,8 @@ export type Fake = Runner & {
   clock: number
   dead: Set<number>
   gone: Set<string>
+  // Which process has an id now, where it is not the first one that had it.
+  reused: Map<number, string>
   busy: Set<number>
   stopped: string[]
   kills: number[][]
@@ -22,6 +24,7 @@ export const fake = (): Fake => {
     clock: Date.UTC(2030, 0, 1),
     dead: new Set(),
     gone: new Set(),
+    reused: new Map(),
     busy: new Set(),
     stopped: [],
     kills: [],
@@ -34,6 +37,8 @@ export const fake = (): Fake => {
     now: () => runner.clock,
     bootId: () => "boot-1",
     holderAlive: (pid) => !runner.dead.has(pid),
+    processes: async (pids) =>
+      new Map(pids.filter((pid) => !runner.dead.has(pid)).map((pid) => [pid, runner.reused.get(pid) ?? "first"])),
     portFree: async (port) => !runner.busy.has(port),
     holdPort: async () => async () => undefined,
     portHolder: async () => null,

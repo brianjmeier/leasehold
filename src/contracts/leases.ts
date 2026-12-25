@@ -54,6 +54,9 @@ export type LeaseAsk = {
 export type LeaseView = {
   // The database was made from the project as it was before, and does not have what changed since.
   readonly projectChanged?: true
+  // How long a stopped lease has been stopped, and what its data takes on disk where that is known.
+  readonly stoppedForMs?: number
+  readonly diskMb?: number
   readonly checkout?: {
     readonly envFile: string | null
     readonly otherEnvFiles?: readonly string[]

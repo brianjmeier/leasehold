@@ -1,5 +1,5 @@
 import { chromeSocket } from "../drivers/index.ts"
-import { pidAlive } from "../system/process.ts"
+import { pidAlive, processes } from "../system/process.ts"
 import { writeEnv, clearEnv } from "../system/env.ts"
 import { systemMemory } from "../system/memory.ts"
 import { systemPorts } from "../system/ports.ts"
@@ -132,6 +132,7 @@ export const systemRunner = (opts: { readonly bootId?: string } = {}): Runner =>
     now: () => Date.now(),
     bootId: () => boot,
     holderAlive: pidAlive,
+    processes,
 
     ...systemPorts,
 

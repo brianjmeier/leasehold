@@ -15,6 +15,7 @@ export const readState = (path: string): State => {
       limits: raw.limits ?? {},
       beatAt: raw.beatAt,
       unseen: raw.unseen,
+      named: raw.named,
       leases: raw.leases ?? {},
       instances: raw.instances ?? {},
       seq: raw.seq ?? 0,
