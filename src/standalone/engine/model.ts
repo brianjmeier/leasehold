@@ -53,6 +53,8 @@ export type Instance = {
 
 export type State = {
   limits?: Record<string, number>
+  // When the last beat began. None in what versions before this field saved.
+  beatAt?: number
   leases: Record<string, Lease>
   instances: Record<string, Instance>
   seq: number

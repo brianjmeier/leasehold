@@ -260,6 +260,11 @@ Templates accept the following placeholders.
 - In `start`: `{chrome}` (the machine's Chrome or Chromium; `LEASEHOLD_CHROME` overrides it).
   Any other `{name}` is filled from `LEASEHOLD_<NAME>`.
 
+### Idle time
+
+Time the machine slept, time Leasehold was not running and a clock that jumps
+do not count towards an idle limit.
+
 ### Memory caps
 
 An instance over `maxMemoryMb` is stopped. The cap applies to what its processes

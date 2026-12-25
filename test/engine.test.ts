@@ -120,6 +120,21 @@ describe("taking back", () => {
     assert.equal(engine.lease(a.id).state, "released")
   })
 
+  test("a night's sleep is neither idle time nor time a holder had to answer", async () => {
+    const { engine, runner } = setup({ web: proc({ idleMs: 60 * MIN, contention: { askAfterMs: 5 * MIN } }) })
+    const a = engine.ask({ pool: "web", holder: holder("a") })
+    await settle()
+    await pass(engine, runner, 6 * MIN)
+    engine.ask({ pool: "web", holder: holder("b") })
+    await pass(engine, runner, 2 * MIN)
+    assert.notEqual(engine.lease(a.id).asked, null)
+    runner.clock += 8 * 60 * MIN
+    await engine.tick()
+    assert.equal(engine.lease(a.id).state, "ready")
+    await pass(engine, runner, 9 * MIN)
+    assert.match(engine.lease(a.id).reason ?? "", /did not answer/)
+  })
+
   test("a holder that exits loses its leases", async () => {
     const { engine, runner } = setup({ web: proc() })
     const a = engine.ask({ pool: "web", holder: holder("a", 4242) })
