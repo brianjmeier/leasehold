@@ -1,11 +1,14 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { hearAtWork } from "../src/system/at-work.ts"
+import { tendService } from "../src/tend/service.ts"
+import type { Session } from "../src/tend/session.ts"
 import { Client } from "@modelcontextprotocol/client"
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 
@@ -115,3 +118,42 @@ for (const attached of [true, false])
       }
     },
   )
+
+test("the bridge speaks for its guest after a hook did, and Tend alone for its own Tendy", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "lh-work-"))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const bridge = async (attached: boolean, holder: string) => {
+    const said: string[] = []
+    let kind: "ready" | "stopped" = "ready"
+    const session = {
+      attached,
+      closed: false,
+      pools: ["chrome", "supabase"].map((name) => ({ name, variants: ["db"], defaultVariant: "db", description: "" })),
+      peek: async () => ({ kind, needs: "db", connect: {} }),
+      lease: async () => ({ kind, needs: "db", connect: {} }),
+      using: async (pool: string) => void said.push(pool),
+      release: async () => undefined,
+      keep: async () => undefined,
+      close: async () => undefined,
+    }
+    const service = tendService(session as unknown as Session, { id: holder, pid: null, label: null }, home)
+    await service.ask({ pool: "supabase", holder: { id: holder, pid: null, label: null } })
+    return { said, service, stops: () => (kind = "stopped") }
+  }
+  const [guest, other, native] = [await bridge(false, "a"), await bridge(false, "b"), await bridge(true, "a")]
+  const all = [guest, other, native]
+  const listen = () => Promise.all(all.map((one) => one.service.listen()))
+  await listen()
+  assert.deepEqual(all.map((one) => one.said), [[], [], []], "nobody worked yet")
+  hearAtWork(home, "a", Date.now() + 5 * 60_000)
+  await listen()
+  await listen()
+  assert.deepEqual(all.map((one) => one.said), [["supabase"], [], []], "once, and only for what it holds")
+  guest.stops()
+  hearAtWork(home, "a", Date.now() + 10 * 60_000)
+  await listen()
+  assert.deepEqual(guest.said, ["supabase"], "work elsewhere starts no stopped lease again")
+  await Promise.all(all.map((one) => one.service.close()))
+  hearAtWork(home, "a")
+  assert.deepEqual(readdirSync(join(home, "at-work")), [])
+})

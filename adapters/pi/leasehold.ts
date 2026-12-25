@@ -14,9 +14,13 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 
 import { tendSocket } from "../../src/tend/session.ts"
 import { connect, sayAtWork } from "../../src/standalone/client.ts"
-import { defaultConfigPath, loadConfig, type Config } from "../../src/standalone/config.ts"
+import { defaultConfigPath, defaultHome, loadConfig, type Config } from "../../src/standalone/config.ts"
 import { guardCommand } from "../../src/standalone/guard.ts"
-import type { LeaseEvent } from "../../src/contracts/leases.ts"
+import { hearAtWork } from "../../src/tend/service.ts"
+import type { EventKind, LeaseEvent } from "../../src/contracts/leases.ts"
+
+// What an agent waits for, or loses while it works.
+const WAKES: readonly EventKind[] = ["ready", "failed", "killed"]
 
 export default function leasehold(pi: ExtensionAPI) {
   const holder = process.env.LEASEHOLD_HOLDER ?? `${hostname()}:pid:${process.pid}`
@@ -47,8 +51,9 @@ export default function leasehold(pi: ExtensionAPI) {
   const standalone = !tendSocket(false)
 
   pi.on("tool_call", async (event: { toolName: string; input: Record<string, unknown> }) => {
-    // Not awaited: no tool waits for it.
+    // Not awaited: no tool waits for it. Under Tend it reaches the bridge of this session, if any.
     if (standalone) void sayAtWork(holder)
+    else hearAtWork(defaultHome(), holder)
     if (event.toolName !== "bash" || typeof event.input.command !== "string") return undefined
     const loaded = currentConfig()
     const refused = loaded === null ? null : guardCommand(loaded, event.input.command)
@@ -75,8 +80,12 @@ export default function leasehold(pi: ExtensionAPI) {
         )
         seq = got.seq
         // "queued" and "starting" are answered by the lease call itself.
-        for (const one of got.events.filter((e) => e.kind !== "queued" && e.kind !== "starting"))
-          pi.sendUserMessage(`[leasehold] ${one.message}`, { deliverAs: "followUp" })
+        for (const one of got.events.filter((e) => e.kind !== "queued" && e.kind !== "starting")) {
+          const text = `[leasehold] ${one.message}`
+          // A session that rests is shown the question, and is not woken to answer it by its next tool.
+          if (WAKES.includes(one.kind)) pi.sendUserMessage(text, { deliverAs: "followUp" })
+          else pi.sendMessage({ customType: "leasehold", content: text, display: true }, { triggerTurn: false })
+        }
       } catch {
         await new Promise((resolve) => setTimeout(resolve, 5_000))
       }

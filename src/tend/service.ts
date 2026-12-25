@@ -1,16 +1,44 @@
 import { setTimeout as delay } from "node:timers/promises"
 import type { Holder, LeaseService, LeaseView } from "../contracts/leases.ts"
+import { listenAtWork } from "../system/at-work.ts"
 import { references } from "./references.ts"
 import { openSession, type Session } from "./session.ts"
+export { hearAtWork } from "../system/at-work.ts"
 
-export async function tendClient(socket: string, holder: Holder) {
-  return tendService(await openSession(socket, holder.pid), holder)
+const LISTEN_MS = 10_000
+const SAID_AGAIN_MS = 60_000
+
+export async function tendClient(socket: string, holder: Holder, home: string) {
+  const service = tendService(await openSession(socket, holder.pid), holder, home)
+  const timer = setInterval(() => {
+    void service
+      .listen()
+      .catch((error: Error) => process.stderr.write("leasehold: " + error.message + "\n"))
+  }, LISTEN_MS)
+  timer.unref()
+  return service
 }
 
-export function tendService(session: Session, holder: Holder): LeaseService & { close(): Promise<void> } {
+export function tendService(
+  session: Session,
+  holder: Holder,
+  home: string,
+): LeaseService & { listen(): Promise<void>; close(): Promise<void> } {
   const refs = references(holder)
   const peek = session.peek
+  // Exactly one side speaks for a holder. Tend knows when a Tendy of its own is at work, and nothing
+  // of a guest, whose session only this bridge can use.
+  const work = session.attached ? null : listenAtWork(home, holder.id)
+  let told = work?.last() ?? 0
   return {
+    // Tells Tend that its guest is at work, once its hook said so. It starts no stopped lease again.
+    async listen() {
+      const last = work?.last() ?? 0
+      if (last - told < SAID_AGAIN_MS) return
+      for (const { name } of session.pools)
+        if (refs.current(name) && (await peek(name)).kind === "ready") await session.using(name)
+      told = last
+    },
     pools: async () => session.pools,
     async list() {
       const views: LeaseView[] = []
@@ -82,6 +110,7 @@ export function tendService(session: Session, holder: Holder): LeaseService & { 
       return refs.view(ref, held)
     },
     async close() {
+      work?.close()
       await Promise.all([session.close(), refs.close()])
     },
   }
