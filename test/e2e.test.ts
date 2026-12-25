@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { spawn, type ChildProcess } from "node:child_process"
-import { rmSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { once } from "node:events"
+import { existsSync, rmSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
@@ -262,6 +264,43 @@ describe("leasehold end to end", () => {
     assert.equal((await run(["guard"], JSON.stringify({ tool_name: "Bash", tool_input: { command: "ls" } }))).out, "")
     assert.equal((await run(["guard", "--command", "serve-web"])).code, 2)
     assert.equal((await run(["guard", "--command", "leasehold lease web"])).code, 0)
+  })
+
+  test("the shell hook says that its holder is at work, and never waits for a Leasehold that does not answer", async () => {
+    const hook = JSON.parse(readFileSync(new URL("../adapters/claude-code/settings.json", import.meta.url), "utf8")).hooks
+      .PreToolUse[0].hooks[0].command as string
+    assert.match(hook, /^leasehold guard --holder /)
+    const guard = async (env: NodeJS.ProcessEnv): Promise<number> => {
+      const from = performance.now()
+      const args = ["--no-warnings", CLI, ...hook.split(" ").slice(1, 3), "hooked"]
+      const child = spawn(process.execPath, args, { env: { ...process.env, LEASEHOLD_CONFIG: configPath, ...env } })
+      child.stdin.end(JSON.stringify({ tool_name: "Bash", tool_input: { command: "ls" } }))
+      const [code] = await once(child, "close")
+      assert.equal(code, 0)
+      return performance.now() - from
+    }
+    const { id } = await client.call<LeaseView>("POST", "/leases", {
+      pool: "web",
+      holder: { id: "hooked", pid: process.pid },
+    })
+    await client.call("GET", `/leases/${id}/wait?timeoutMs=8000`)
+    const lease = daemon.engine.lease(id)
+    const before = lease.usedAt
+    await guard({ LEASEHOLD_HOME: home, LEASEHOLD_SOCKET: daemon.socket })
+    assert.ok(lease.usedAt > before)
+    await client.call("POST", `/leases/${id}/release`, {})
+    // One that takes the connection and says nothing, and none at all, which must not start one.
+    const silent = createServer(() => undefined)
+    const mute = join(home, "mute.sock")
+    await new Promise<void>((resolve) => silent.listen(mute, resolve))
+    const none = join(home, "nobody")
+    const times = [
+      await guard({ LEASEHOLD_HOME: none }),
+      await guard({ LEASEHOLD_HOME: home, LEASEHOLD_SOCKET: mute }),
+    ]
+    silent.close()
+    assert.ok(times[1]! < times[0]! + 1_000, times.join())
+    assert.ok(!existsSync(none), "a command starts no Leasehold")
   })
 
   test(

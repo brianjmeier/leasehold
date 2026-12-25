@@ -1,7 +1,11 @@
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { execFile, execFileSync } from "node:child_process"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { createServer } from "node:http"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { test } from "node:test"
+import { promisify } from "node:util"
 
 const read = (path: string) => readFileSync(new URL("../" + path, import.meta.url), "utf8")
 
@@ -43,6 +47,32 @@ test("Pi loads the extension and only follows local events for standalone pools"
     )
   assert.deepEqual(hooks({ LEASEHOLD_HOME: "/standalone" }), ["tool_call", "session_start", "session_shutdown"])
   assert.deepEqual(hooks({ LEASEHOLD_TEND_SOCKET: "/tend/daemon.sock" }), ["tool_call"])
+})
+
+test("Pi says that its agent is at work before each tool, without the tool waiting for it", async () => {
+  const home = mkdtempSync(join(tmpdir(), "lh-pi-"))
+  const heard: string[] = []
+  // It answers nobody.
+  const server = createServer((req) => void heard.push(req.method + " " + decodeURIComponent(req.url!)))
+  const socket = join(home, "s.sock")
+  await new Promise<void>((resolve) => server.listen(socket, resolve))
+  const adapter = new URL("../adapters/pi/leasehold.ts", import.meta.url)
+  const script = `import extension from ${JSON.stringify(adapter.href)}
+    let call
+    extension({ on(name, does) { if (name === "tool_call") call = does } })
+    const from = performance.now()
+    await call({ toolName: "edit", input: {} })
+    console.log(performance.now() - from)`
+  const env = { PATH: process.env.PATH, LEASEHOLD_HOME: home, LEASEHOLD_SOCKET: socket, LEASEHOLD_HOLDER: "pi:1" }
+  try {
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { env })
+    assert.ok(Number(stdout) < 50, stdout)
+    assert.deepEqual(heard, ["POST /holders/pi:1/using"])
+  } finally {
+    server.closeAllConnections()
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
 })
 
 test("every client badge links to a setup guide with a working example", () => {

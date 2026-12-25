@@ -32,7 +32,8 @@ Restart Claude Code, review any project server approval prompt, and open
 
 Merge the hook arrays in [settings.json](settings.json) into
 `.claude/settings.local.json` if you want Claude Code to check direct
-launches and release its leases on session end. Keep existing hooks and
+launches, tell Leasehold before each command that it is at work, and release
+its leases on session end. Keep existing hooks and
 avoid duplicate entries. The six MCP tools work without hooks.
 
 [Claude Code MCP reference](https://code.claude.com/docs/en/mcp)

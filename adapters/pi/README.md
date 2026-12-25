@@ -32,7 +32,8 @@ merge the same entry into the adapter’s project `.mcp.json` instead.
 ## Optional Pi extension
 
 Pi’s native MCP support supplies the tools. [leasehold.ts](leasehold.ts)
-adds a shell guard and follows standalone lease events. To try it for one
+adds a shell guard, tells Leasehold that the agent is at work and follows
+standalone lease events. To try it for one
 session, run this from the Leasehold checkout.
 
 ```sh
