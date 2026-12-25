@@ -81,17 +81,20 @@ if (args[0] === "create-role") {
   for (const server of Object.values(servers)) server.roles[args[1]] = args[2]
   save()
 }
-// The database's counters, as "transactions|connections".
-if (args[0] === "exec" && args[2] === "psql") {
-  if (servers[args[1].slice("supabase_db_".length)].lost) fail("container is not running")
-  console.log(said("counters")[0] ?? "100|0")
-} else if (args[0] === "exec") {
+if (args[0] === "exec") {
+  if (servers[args[2].slice("supabase_db_".length)].lost) fail("container is not running")
   const { roles } = servers[args[2].slice("supabase_db_".length)]
   const said = readFileSync(0, "utf8")
   if (args[3] === "sh") {
     const role = args.at(-1)
     if (roles[role] !== said.trim()) fail(`password authentication failed for user "${role}"`)
     console.log(role)
+  } else if (said.includes("pg_stat_activity")) {
+    // For how long the client that is at work has said nothing, or nothing when none is.
+    appendFileSync(join(dirname(file), "looks"), "look\n")
+    const answer = existsSync(join(dirname(file), "work")) ? readFileSync(join(dirname(file), "work"), "utf8") : ""
+    if (answer === "fails") fail("the database does not answer")
+    console.log(answer)
   } else if (said.includes("pg_roles")) {
     console.log(Object.keys(roles).filter((role) => said.includes(`'${role}'`)).join("\n"))
   } else {

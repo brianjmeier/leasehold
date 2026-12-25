@@ -189,9 +189,9 @@ into a file. Leasehold removes the block when the lease ends. Run
 | --- | --- |
 | `lease` | Ask for a resource (`pool`, optional `variant`, `envFile`, `keep`, `waitMs`). Asking again returns the lease you hold. |
 | `lease_wait` | Wait for a queued or starting lease. |
-| `held` | Your leases, with connection values and time left before idle reclaim. |
-| `using` | Record activity, answer a request to give the lease back, or restart a stopped resource. |
-| `keep` | Exempt a lease from idle reclaim, or end the exemption. |
+| `held` | Your leases, with connection values and the time left until you are asked whether you still need them. |
+| `using` | Say that you still need a lease, also when you were asked for it, or restart a stopped resource. |
+| `keep` | Hold a lease without being asked for it, or end that. |
 | `release` | Give a lease back, or all of yours. |
 | `release_for`, `sweep`, `strays` | With `--admin`, release another holder’s lease. Unrestricted admins can also sweep and inspect possible strays. |
 
@@ -225,8 +225,8 @@ The daemon can send lease changes as MCP log notifications. Optional
       "description": "shown to agents",
       "mode": "dedicated",         // or "shared": one instance per variant for every holder
       "maxRunning": 4,
-      "idleMs": 1800000,
-      "idlePolicy": "release",     // or "stop": take it down, keep the lease and its workdir
+      "idleMs": 1800000,           // the holder is asked whether it still needs it after this long
+      "idlePolicy": "release",     // without an answer. Or "stop": take it down, keep the lease and its workdir
       "lingerMs": 0,               // shared: stay up this long after the last holder leaves
       "maxMemoryMb": null,         // what the whole process group takes, see "Memory caps"
       "basePort": 0,               // 0: any free port; otherwise basePort + slot * portStride
@@ -260,10 +260,31 @@ Templates accept the following placeholders.
 - In `start`: `{chrome}` (the machine's Chrome or Chromium; `LEASEHOLD_CHROME` overrides it).
   Any other `{name}` is filled from `LEASEHOLD_<NAME>`.
 
-### Idle time
+### When an unused lease ends
 
-Time the machine slept, time Leasehold was not running and a clock that jumps
-do not count towards an idle limit.
+A lease is in use while its holder says so, or a host that knows its holder is at
+work. After `idleMs` without a word the holder is asked whether it still needs the
+lease. `using` answers, and so do `lease` and `keep`. Without an answer within
+`answerWithinMs` the lease is given back: released, or stopped with its data kept.
+
+When the pool is full and another lease waits, a holder is asked sooner, after
+`askAfterMs`, one at a time. `contention: false` turns only this off.
+
+Some work answers for a holder:
+
+- **Supabase:** a client with a statement running, or with a transaction open that
+  was not silent for the whole idle limit. The database is asked only once its
+  holder would be.
+- **Chrome:** its open pages changed.
+- **Other pools:** what the `activity` command says.
+
+The Claude Code hook and the Pi extension say that the agent is at work before
+each command. Without them, or in one long command, only the work above speaks for
+an agent that does not answer. Use `keep` for a lease that nobody speaks for, such
+as a database you use by hand.
+
+Time the machine slept, time Leasehold was not running and a clock that jumps do
+not count.
 
 ### Memory caps
 
@@ -318,7 +339,7 @@ Every route speaks JSON.
 - `POST /leases`, `GET /leases?holder=&pool=&all=1`
 - `GET /leases/:id`, `GET /leases/:id/wait?timeoutMs=`
 - `POST /leases/:id/using`, `POST /leases/:id/keep`, `POST /leases/:id/release`
-- `POST /holders/:holder/release`
+- `POST /holders/:holder/release`, `POST /holders/:holder/using` (the holder is at work)
 - `GET /events?since=&holder=&timeoutMs=` (long poll)
 - `POST /guard`, `POST /sweep`, `GET /strays`, `POST /shutdown`
 

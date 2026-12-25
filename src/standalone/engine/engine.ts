@@ -1,11 +1,11 @@
-import { isMissing, stopStack, activity, checkStack } from "../../drivers/supabase/index.ts"
+import { isMissing, stopStack, clientSilentFor, checkStack } from "../../drivers/supabase/index.ts"
 import { chromeSocket } from "../../drivers/index.ts"
 import { placement } from "./placement.ts"
 import { orphanSweep } from "./sweep.ts"
 import { randomBytes } from "node:crypto"
 import { join } from "node:path"
-import type { Asked, EventKind, LeaseAsk, LeaseView, PoolView } from "../../contracts/leases.ts"
-import { hasCapacity, idleAction, leastRecentlyUsed, MINUTE } from "../../core/policy.ts"
+import type { EventKind, LeaseAsk, LeaseView, PoolView } from "../../contracts/leases.ts"
+import { ANSWER_WITHIN_MS, hasCapacity, idleAction, leastRecentlyUsed, MINUTE } from "../../core/policy.ts"
 import { fill, type Config, type Pool, type Variant } from "../config.ts"
 import { Journal } from "./events.ts"
 import {
@@ -28,6 +28,7 @@ const database = (i: Instance): i is Instance & { leaseId: string; launch: NonNu
 
 const DAY = 24 * 3_600_000
 const CLEANUP_AT_MOST_MS = MINUTE
+const UNSEEN_KEPT = 32
 const mint = (prefix: string): string => `${prefix}-${randomBytes(4).toString("hex")}`
 
 export class Engine {
@@ -247,6 +248,14 @@ export class Engine {
     }
     this.changed()
     return this.view(lease)
+  }
+
+  // The holder is at work, on whatever it may be. It answers for what it holds and starts nothing again.
+  atWork(holder: string): void {
+    const now = this.runner.now()
+    const mine = Object.values(this.state.leases).filter((one) => one.holder.id === holder && one.state === "ready")
+    for (const lease of mine) this.used(lease, now)
+    if (mine.length > 0) this.changed()
   }
 
   keep(id: string, keep: boolean): LeaseView {
@@ -600,7 +609,9 @@ export class Engine {
     this.changed()
   }
 
+  // Called on a timer, also while the beat before is still under way.
   async tick(): Promise<void> {
+    this.watch(this.runner.now())
     if (this.ticking) return
     this.ticking = true
     try {
@@ -610,12 +621,14 @@ export class Engine {
     }
   }
 
-  // Idle time passes while somebody watches. While the machine slept, while no Leasehold ran and
-  // when the clock jumped nobody did, so all but an ordinary beat of it is taken out of every wait.
-  private leaveOutUnseen(now: number): void {
+  // Idle time passes while somebody watches. The timer goes on while a beat takes long, and stops
+  // while the machine sleeps, while no Leasehold runs and when the clock jumps. All but an ordinary
+  // stretch between two of its ticks is taken out of every wait.
+  private watch(now: number): void {
     const passed = Math.max(0, now - (this.state.beatAt ?? 0))
     const unseen = Math.max(0, passed - Math.max(MINUTE, 3 * this.config.tickMs))
     this.state.beatAt = now
+    if (unseen > 0) this.state.unseen = [...(this.state.unseen ?? []), { until: now, ms: unseen }].slice(-UNSEEN_KEPT)
     // A clock set back would leave some of these ahead of it, waiting for a time that is far off.
     const later = (at: number): number => Math.min(now, at + unseen)
     for (const lease of Object.values(this.state.leases)) {
@@ -633,9 +646,16 @@ export class Engine {
     this.lastSweep = Math.min(this.lastSweep, now)
   }
 
+  // How much of the last stretch of time somebody watched.
+  private seenOf(ms: number, now: number): number {
+    const unseen = (this.state.unseen ?? []).filter((one) => one.until > now - ms)
+    return Math.max(0, ms - unseen.reduce((sum, one) => sum + one.ms, 0))
+  }
+
   private async beat(): Promise<void> {
     const now = this.runner.now()
-    this.leaveOutUnseen(now)
+    // Leases with a client at work in them. It may have been silent for a while, but not for the limit.
+    const busy = new Set<Lease>()
     for (const instance of Object.values(this.state.instances)) {
       if (
         database(instance) &&
@@ -655,24 +675,25 @@ export class Engine {
         continue
       }
       if (database(instance)) {
-        const seen = await activity(instance, instance.outputs.DATABASE_URL!).catch(() => null)
-        if (instance.state !== "ready") continue
-        if (seen === null) {
-          if ((await isMissing(instance)) && instance.state === "ready") {
-            for (const lease of this.leasesOn(instance))
-              this.end(
-                lease,
-                "stopped",
-                "Database stopped. Do not use the saved address. Ask again to resume.",
-                "failed",
-              )
-            this.background(this.takeDown(instance, null, "the database stopped"))
-          }
-          continue
+        if ((await isMissing(instance)) && instance.state === "ready") {
+          for (const lease of this.leasesOn(instance))
+            this.end(
+              lease,
+              "stopped",
+              "Database stopped. Do not use the saved address. Ask again to resume.",
+              "failed",
+            )
+          this.background(this.takeDown(instance, null, "the database stopped"))
         }
-        if (seen === "1" || (instance.activity !== null && seen !== instance.activity))
-          for (const lease of this.leasesOn(instance)) this.used(lease, now)
-        instance.activity = seen
+        for (const lease of this.leasesOn(instance)) {
+          if (instance.state !== "ready" || !this.isQuiet(lease, now)) continue
+          const silent = await clientSilentFor(instance).catch(() => null)
+          if (silent === null || lease.state !== "ready") continue
+          const seen = this.seenOf(silent, now)
+          if (seen >= this.idleLimit(lease)) continue
+          this.used(lease, now - seen)
+          busy.add(lease)
+        }
         continue
       }
       if (!this.runner.alive(instance)) {
@@ -713,17 +734,10 @@ export class Engine {
       if (lease.holder.pid !== null && !this.runner.holderAlive(lease.holder.pid))
         this.end(lease, "released", `its holder (pid ${lease.holder.pid}) exited`, "reaped")
       else if (pool === undefined) this.end(lease, "failed", "its pool is no longer in the config", "failed")
-      else if (
-        lease.state === "ready" &&
-        idleAction(pool.idlePolicy, lease.keep, now - lease.usedAt, lease.launch?.idleMs ?? pool.idleMs) !== null
-      ) {
-        const why = `unused for ${duration(now - lease.usedAt)}`
-        if (this.keepsDir(lease)) this.end(lease, "stopped", why, "stopped")
-        else this.end(lease, "released", why, "reaped")
-      } else if (lease.state === "stopped" && now - lease.usedAt >= Math.max(DAY, pool.idleMs * 2))
+      else if (lease.state === "stopped" && now - lease.usedAt >= Math.max(DAY, pool.idleMs * 2))
         this.end(lease, "released", `stopped and unused for ${duration(now - lease.usedAt)}`, "reaped")
     }
-    this.contend(now)
+    this.askTheQuiet(now, busy)
     this.settleInstances()
     this.admitAll()
     if (now - this.lastSweep >= this.config.sweepEveryMs) {
@@ -733,47 +747,80 @@ export class Engine {
     this.changed()
   }
 
-  // A full pool with someone waiting asks one holder at a time whether it still needs its
-  // instance, least recently used first; one that does not answer is released or spared.
-  private contend(now: number): void {
+  private idleLimit(lease: Lease): number {
+    return lease.launch?.idleMs ?? this.pool(lease.pool).idleMs
+  }
+
+  // The first who could use room in a full pool.
+  private waiterFor(pool: Pool): Lease | undefined {
+    if (this.views.running(pool.name) < (this.state.limits?.[pool.name] ?? pool.maxRunning)) return undefined
+    return this.views.queue(pool.name).find((one) => !this.waitsForItself(one))
+  }
+
+  // Whether nothing was heard of a lease for so long that its holder is asked, or was already.
+  private isQuiet(lease: Lease, now: number): boolean {
+    return (
+      lease.state === "ready" &&
+      (lease.asked !== null || this.isIdle(lease, now) || this.couldMakeRoom(lease, now))
+    )
+  }
+
+  private isIdle(lease: Lease, now: number): boolean {
+    return idleAction(this.pool(lease.pool).idlePolicy, lease.keep, now - lease.usedAt, this.idleLimit(lease)) !== null
+  }
+
+  private couldMakeRoom(lease: Lease, now: number): boolean {
+    const pool = this.pool(lease.pool)
+    const waiter = this.waiterFor(pool)
+    return (
+      waiter !== undefined &&
+      pool.contention !== null &&
+      !lease.keep &&
+      lease.sparedUntil <= now &&
+      now - lease.usedAt >= pool.contention.askAfterMs &&
+      lease.holder.id !== waiter.holder.id
+    )
+  }
+
+  // One question ends every lease nobody speaks for: does its holder still need it? It is asked
+  // after the idle limit, and sooner, one holder at a time, when another lease waits for the room.
+  // Use answers it. Without an answer in time the lease is given back.
+  private askTheQuiet(now: number, busy: ReadonlySet<Lease>): void {
     for (const pool of Object.values(this.config.pools)) {
-      const contention = pool.contention
-      if (contention === null) continue
-      const waiter = this.views.queue(pool.name).find((one) => !this.waitsForItself(one))
+      const { contention } = pool
+      const waiter = contention === null ? undefined : this.waiterFor(pool)
       const ready = Object.values(this.state.leases).filter((one) => one.pool === pool.name && one.state === "ready")
-      for (const one of ready) if (one.asked?.for !== waiter?.id) one.asked = null
-      const open = ready.filter((one) => one.asked !== null)
-      if (waiter === undefined || this.views.running(pool.name) < (this.state.limits?.[pool.name] ?? pool.maxRunning)) {
-        for (const one of open) one.asked = null
-        continue
+      const ask = (lease: Lease, waits: string | null): void => {
+        lease.asked = { at: now, for: waits }
+        this.emit(lease, "asked")
       }
-      const late = open.find((one) => now - (one.asked as Asked).at >= contention.answerWithinMs)
-      if (late !== undefined) {
-        if (contention.unanswered === "release") {
-          const why = `${waiter.holder.label ?? waiter.holder.id} was waiting and it did not answer within ${duration(contention.answerWithinMs)}`
-          if (this.keepsDir(late)) this.end(late, "stopped", why, "stopped")
-          else this.end(late, "released", why, "reaped")
-        } else {
-          late.asked = null
-          late.sparedUntil = now + contention.spareMs
+      // The one who waited is served or gone.
+      for (const one of ready) if (one.asked?.for != null && one.asked.for !== waiter?.id) one.asked = null
+      const within = contention?.answerWithinMs ?? ANSWER_WITHIN_MS
+      const late = ready.filter((one) => one.asked !== null && now - one.asked.at >= within)
+      for (const one of late) {
+        if (one.asked?.for != null && contention?.unanswered === "spare") {
+          one.asked = null
+          one.sparedUntil = now + contention.spareMs
+          continue
         }
-        continue
+        const why =
+          one.asked?.for != null && waiter !== undefined
+            ? `${waiter.holder.label ?? waiter.holder.id} was waiting and it did not answer within ${duration(within)}`
+            : `unused for ${duration(now - one.usedAt)}, and it did not answer within ${duration(within)}`
+        if (this.keepsDir(one)) this.end(one, "stopped", why, "stopped")
+        else this.end(one, "released", why, "reaped")
       }
-      if (open.length > 0) continue
+      const quiet = ready.filter((one) => one.state === "ready" && one.asked === null && !busy.has(one))
+      for (const one of quiet) if (this.isIdle(one, now)) ask(one, null)
+      // Room is on its way as long as somebody was asked, or just now had to go.
+      if (waiter === undefined || late.length > 0 || ready.some((one) => one.asked !== null)) continue
       const candidate = leastRecentlyUsed(
-        ready.filter(
-          (one) =>
-            !one.keep &&
-            one.sparedUntil <= now &&
-            now - one.usedAt >= contention.askAfterMs &&
-            one.holder.id !== waiter.holder.id,
-        ),
+        quiet.filter((one) => this.couldMakeRoom(one, now)),
         (one) => one.usedAt,
         (one) => one.id,
       )
-      if (candidate === null) continue
-      candidate.asked = { at: now, for: waiter.id }
-      this.emit(candidate, "asked")
+      if (candidate !== null) ask(candidate, waiter.id)
     }
   }
 

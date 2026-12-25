@@ -50,6 +50,7 @@ describe("leasehold end to end", () => {
         web: {
           maxRunning: 2,
           idleMs: 1_500,
+          contention: { askAfterMs: 60_000, answerWithinMs: 500 },
           basePort: 0,
           variants: {
             plain: {

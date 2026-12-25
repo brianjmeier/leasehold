@@ -11,8 +11,9 @@ import {
   isInBlock,
   serves,
   signedFor,
-  activityOf,
-  activityProbeOf,
+  OWN_NAME,
+  silentFor,
+  WORK_QUESTION,
 } from "./project.ts"
 import { isRecord, loginAs, NEEDS, type Connect, type Needs } from "./connect.ts"
 import { configure, inspect, inside } from "./files.ts"
@@ -73,7 +74,7 @@ const createdBy = (record: Saved, path: string): boolean | undefined => record.c
 
 async function verifyLogin(project: string, login: string, role = "postgres") {
   const check =
-    'IFS= read -r PGPASSWORD && export PGPASSWORD PGREQUIREAUTH=scram-sha-256 && exec psql -X -w -h "$(hostname)" -U "$1" -d postgres -Atqc "select session_user"'
+    `IFS= read -r PGPASSWORD && export PGPASSWORD PGREQUIREAUTH=scram-sha-256 PGAPPNAME=${OWN_NAME} && exec psql -X -w -h "$(hostname)" -U "$1" -d postgres -Atqc "select session_user"`
   const name = await run("docker", ["exec", "-i", "supabase_db_" + project, "sh", "-c", check, "sh", role], {
     input: login + "\n",
     timeout: 10000,
@@ -82,7 +83,7 @@ async function verifyLogin(project: string, login: string, role = "postgres") {
 }
 
 // SQL travels on stdin only, since it carries passwords.
-const asAdmin = (project: string, sql: string) =>
+const asAdmin = (project: string, sql: string, timeout?: number) =>
   run(
     "docker",
     [
@@ -92,7 +93,7 @@ const asAdmin = (project: string, sql: string) =>
       "psql",
       ..."-X -w -q -At -v ON_ERROR_STOP=1 -U supabase_admin -d postgres".split(" "),
     ],
-    { input: sql },
+    { input: sql, timeout },
   )
 
 // Gives each role a login of this lease alone, and says which one could not have it.
@@ -270,27 +271,9 @@ export async function checkStack(stack: Stack) {
   return details
 }
 
-export async function activity(stack: Stack, dbUrl: string) {
-  const probe = activityProbeOf({ needs: "db", dbUrl })
-  if (typeof probe === "string") return null
-  const status = activityOf(
-    await docker(
-      "exec",
-      "supabase_db_" + identity(stack),
-      "psql",
-      "-X",
-      "-U",
-      "postgres",
-      "-d",
-      "template1",
-      "-tA",
-      "-c",
-      probe.sql,
-    ),
-  )
-  if (typeof status === "string") return null
-  return status.connections > 0 ? "1" : "transactions=" + status.transactions
-}
+// For how long the client at work in the database has been silent, or null when there is none.
+export const clientSilentFor = async (stack: Stack) =>
+  silentFor(await asAdmin(identity(stack), WORK_QUESTION, 10_000))
 
 export async function stopStack(stack: Stack, keep: boolean) {
   const record = await saved(stack)

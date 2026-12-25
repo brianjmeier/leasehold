@@ -1,4 +1,5 @@
 import type { LeaseView, PoolView } from "../../contracts/leases.ts"
+import { ANSWER_WITHIN_MS } from "../../core/policy.ts"
 import { fill, type Config } from "../config.ts"
 import { isActive, varsOf, RUNNING, type Instance, type Lease, type State } from "./model.ts"
 
@@ -92,14 +93,15 @@ export class Views {
       lease.envFile === null
         ? ""
         : `\n${lease.envFile} now holds these values between leasehold markers; they are taken out again when the lease ends.`
+    const limit = duration(lease.launch?.idleMs ?? pool.idleMs)
     const idle =
-      idleLeftMs === null
+      idleLeftMs === null || lease.asked !== null
         ? ""
-        : `\nUnused for ${duration(pool.idleMs)} it is ${pool.idlePolicy === "stop" ? "stopped (data kept)" : "released"} on its own.`
+        : `\nIf nothing is heard of it for ${limit}, you are asked whether you still need it.`
     const asked =
       lease.asked === null
         ? ""
-        : `\nSomeone is waiting for a ${lease.pool}: if you still need this one, say you are using it; otherwise release it now.`
+        : `\n${lease.asked.for === null ? `Nothing was heard of it for ${limit}` : `Someone is waiting for a ${lease.pool}`}: if you still need this one, say you are using it; otherwise release it now. Without an answer it is ${pool.idlePolicy === "stop" ? "stopped (data kept)" : "released"} within ${duration(pool.contention?.answerWithinMs ?? ANSWER_WITHIN_MS)}.`
     return `${head}${env}${idle}${asked}`
   }
 

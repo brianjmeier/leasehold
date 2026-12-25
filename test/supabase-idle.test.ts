@@ -5,46 +5,199 @@ import { readState, writeState } from "../src/standalone/runtime.ts"
 import { leaseholds } from "./fixtures/leaseholds.ts"
 
 const MINUTE = 60_000
-const LIMIT = 2 * 60 * MINUTE
+const HOUR = 60 * MINUTE
+const LIMIT = 2 * HOUR
+const ANSWER = 10 * MINUTE
 
-// A ready lease nobody uses.
-async function leased(t: TestContext) {
+// A ready lease nobody uses. Only the stack's own services are at work in it.
+async function leased(t: TestContext, supabase: Record<string, unknown> = {}) {
   const one = leaseholds(t)
-  const home = one.open("home")
+  const home = one.open("home", undefined, supabase)
   const id = await home.ask("a")
   await home.engine.drain()
   assert.equal(home.engine.lease(id).state, "ready", String(home.engine.lease(id).reason))
-  await home.beat(MINUTE)
-  return { ...one, ...home, id, state: () => home.engine.lease(id).state }
+  const beats = async (count: number, apart: number) => {
+    for (let i = 0; i < count; i++) await home.beat(apart)
+  }
+  const lease = home.engine.lease(id)
+  const asks = () => home.engine.state.events.filter((one) => one.kind === "asked" && one.lease === id).length
+  return { ...one, ...home, id, lease, beats, asks }
 }
 
-test("a holder that works again after it was asked keeps its database", async (t) => {
-  const { state, engine, id, ask, beat, counts } = await leased(t)
+test("the reported case, nobody waiting: freed after the limit and ten minutes", async (t) => {
+  const { lease, beats, asks, looks, running, engine } = await leased(t)
+  await beats(11, 10 * MINUTE)
+  await beats(9, MINUTE)
+  assert.deepEqual([lease.state, asks(), looks()], ["ready", 0, 0], "nothing looks inside before the limit")
+  await beats(1, MINUTE)
+  assert.deepEqual([lease.state, asks()], ["ready", 1])
+  assert.equal(lease.asked?.for, null)
+  assert.match(engine.view(lease).message, /for 2 h.*say you are using it.*10 min/)
+  await beats(9, MINUTE)
+  assert.equal(lease.state, "ready", "it still has a minute to answer")
+  await beats(1, MINUTE)
+  assert.equal(lease.state, "stopped")
+  assert.deepEqual(running(), [])
+})
+
+test("the reported case, others waiting: the first of them has a database twenty minutes later", async (t) => {
+  const { engine, lease, ask, beats, asks } = await leased(t)
   engine.limit("supabase", 1)
-  for (let i = 0; i < 11; i++) await beat(MINUTE)
-  const waiter = await ask("b")
-  await beat(MINUTE)
-  assert.equal(engine.lease(id).asked?.for, waiter)
-  counts(100, 1)
-  for (let i = 0; i < 12; i++) await beat(MINUTE)
-  assert.equal(state(), "ready")
-  assert.equal(engine.lease(id).asked, null)
+  const waiting = [await ask("b"), await ask("c"), await ask("d"), await ask("e"), await ask("f")]
+  await beats(10, MINUTE)
+  assert.deepEqual([asks(), lease.asked?.for], [1, waiting[0]])
+  await beats(10, MINUTE)
+  assert.equal(lease.state, "stopped")
+  assert.deepEqual(
+    waiting.map((id) => engine.lease(id).state),
+    ["ready", "queued", "queued", "queued", "queued"],
+  )
+})
+
+test("the reported case where waiting asks nobody sooner: freed after the limit and ten minutes", async (t) => {
+  const { engine, lease, ask, beats } = await leased(t, { contention: false })
+  engine.limit("supabase", 1)
+  const waiting = await ask("b")
+  await beats(12, 10 * MINUTE)
+  assert.equal(lease.state, "ready")
+  await beats(10, MINUTE)
+  assert.equal(lease.state, "stopped")
+  assert.equal(engine.lease(waiting).state, "ready")
+})
+
+for (const [who, says] of [
+  ["its host", "using"],
+  ["its shell hook", "atWork"],
+] as const)
+  test(`an agent at work for six hours without one database call is never asked, as ${who} says so`, async (t) => {
+    const { engine, lease, ask, beat, asks, looks } = await leased(t)
+    engine.limit("supabase", 1)
+    await ask("b")
+    for (let i = 0; i < 72; i++) {
+      if (says === "using") engine.using(lease.id)
+      else engine.atWork("a")
+      await beat(5 * MINUTE)
+    }
+    assert.deepEqual([lease.state, asks(), looks()], ["ready", 0, 0])
+  })
+
+test("a stopped database comes back with its data when its holder asks", async (t) => {
+  const { engine, lease, beats, reaches, launch, runner } = await leased(t)
+  const before = engine.view(lease).outputs!.DATABASE_URL!
+  await beats(3, HOUR)
+  await beats(1, ANSWER)
+  assert.equal(lease.state, "stopped")
+  const { usedAt } = lease
+  runner.clock += MINUTE
+  engine.atWork("a")
+  assert.deepEqual([lease.state, lease.usedAt], ["stopped", usedAt], "work elsewhere is no use of it")
+  const again = engine.ask(await launch("a"))
+  await engine.drain()
+  assert.equal(again.id, lease.id)
+  assert.deepEqual([lease.state, engine.view(lease).outputs!.DATABASE_URL], ["ready", before])
+  assert.ok(reaches(before))
+})
+
+test("Leasehold's own looks never count as use", async (t) => {
+  const { engine, lease, ask, beats } = await leased(t)
+  engine.limit("supabase", 1)
+  const waiting = await ask("b")
+  for (let i = 0; i < 20; i++) {
+    // A listing checks the login of every lease that is ready.
+    assert.equal((await engine.verified(lease)).state, "ready")
+    await beats(1, MINUTE)
+  }
+  assert.equal(lease.state, "stopped")
+  assert.equal(engine.lease(waiting).state, "ready")
+})
+
+test("a client in the middle of a statement answers for its holder, for as long as it runs", async (t) => {
+  const { lease, beats, asks, clientSilentFor } = await leased(t)
+  clientSilentFor(0)
+  await beats(12, HOUR)
+  assert.deepEqual([lease.state, asks()], ["ready", 0])
+  clientSilentFor(null)
+  await beats(2, HOUR)
+  assert.equal(asks(), 1)
+  // Work that starts again within the ten minutes is an answer too.
+  clientSilentFor(0)
+  await beats(1, MINUTE)
+  assert.equal(lease.asked, null)
+})
+
+test("an open transaction counts until it has been silent for the limit, and then ends like the rest", async (t) => {
+  const { lease, beats, asks, clientSilentFor } = await leased(t)
+  await beats(2, HOUR - 10 * MINUTE)
+  // Opened 90 minutes before the limit is reached, and nothing said in it since.
+  clientSilentFor(90 * MINUTE)
+  await beats(1, 20 * MINUTE)
+  assert.deepEqual([lease.state, asks()], ["ready", 0])
+  await beats(1, 29 * MINUTE)
+  assert.equal(asks(), 0)
+  clientSilentFor(LIMIT)
+  await beats(1, MINUTE)
+  assert.equal(asks(), 1, "asked once it was silent for the limit, not a whole limit later")
+  clientSilentFor(LIMIT + ANSWER)
+  await beats(1, ANSWER)
+  assert.equal(lease.state, "stopped")
+})
+
+test("an open transaction is not given to one who waits while it is within the limit", async (t) => {
+  const { engine, lease, ask, beats, asks, clientSilentFor } = await leased(t)
+  engine.limit("supabase", 1)
+  await ask("b")
+  for (let minutes = 15; minutes <= 115; minutes += 10) {
+    clientSilentFor(minutes * MINUTE)
+    await beats(1, 10 * MINUTE)
+  }
+  assert.deepEqual([lease.state, asks()], ["ready", 0])
+})
+
+test("time the machine slept does not make a transaction silent", async (t) => {
+  const { lease, beats, asks, clientSilentFor } = await leased(t)
+  await beats(1, HOUR)
+  clientSilentFor(9 * HOUR)
+  await beats(1, 9 * HOUR) // eight of them asleep
+  assert.deepEqual([lease.state, asks()], ["ready", 0], "awake it was silent for one hour")
+  clientSilentFor(10 * HOUR)
+  await beats(1, HOUR)
+  assert.equal(asks(), 1)
+})
+
+test("a database that does not answer who is at work ends like one nobody uses", async (t) => {
+  const { lease, beats, asks, clientSilentFor } = await leased(t)
+  clientSilentFor("fails")
+  await beats(2, HOUR)
+  assert.equal(asks(), 1, "its holder is asked")
+  await beats(1, ANSWER)
+  assert.equal(lease.state, "stopped")
+})
+
+test("a lease that is kept is neither looked into nor asked", async (t) => {
+  const { engine, lease, ask, beats, asks, looks } = await leased(t)
+  engine.keep(lease.id, true)
+  engine.limit("supabase", 1)
+  await ask("b")
+  await beats(12, HOUR)
+  assert.deepEqual([lease.state, asks(), looks()], ["ready", 0, 0])
 })
 
 test("time the machine slept, and a clock that jumps, are nobody's idle time", async (t) => {
-  const { state, beat, pass, runner } = await leased(t)
+  const { lease, asks, beat, beats, runner } = await leased(t)
   await beat(8 * LIMIT)
-  assert.equal(state(), "ready")
+  assert.equal(asks(), 0)
   // Set back by a year, the clock must not stop the limit either.
-  runner.clock -= 365 * 24 * 60 * MINUTE
+  runner.clock -= 365 * 24 * HOUR
   await beat(MINUTE)
-  await pass(LIMIT)
-  assert.equal(state(), "stopped")
+  await beats(2, HOUR)
+  assert.equal(asks(), 1)
+  await beats(1, ANSWER)
+  assert.equal(lease.state, "stopped")
 })
 
 test("time Leasehold itself was not running is nobody's idle time", async (t) => {
-  const { root, engine, open, id, runner, pass } = await leased(t)
-  await pass(LIMIT / 4)
+  const { root, engine, open, id, runner, beats, clientSilentFor } = await leased(t)
+  await beats(1, HOUR / 2)
   const saved = join(root, "state.json")
   const reopened = async (state: typeof engine.state) => {
     writeState(saved, state)
@@ -56,7 +209,15 @@ test("time Leasehold itself was not running is nobody's idle time", async (t) =>
   }
   const again = await reopened(engine.state)
   assert.equal(again.engine.lease(id).state, "ready")
-  assert.ok(again.idle() >= LIMIT / 4, "what it had been idle before still counts")
+  assert.ok(again.idle() >= HOUR / 2, "what it had been idle before still counts")
+  // Nor does it make a transaction silent, however often Leasehold starts again.
+  writeState(saved, again.engine.state)
+  const third = open("home", readState(saved))
+  third.runner.clock = again.runner.clock
+  third.engine.recover(new Map())
+  clientSilentFor(8 * LIMIT + HOUR / 2)
+  await third.beat(HOUR)
+  assert.equal(third.engine.lease(id).asked, null)
   // Saved by the version before, which kept no time of its last beat.
   const { beatAt: _, ...older } = structuredClone(engine.state)
   const upgraded = await reopened(older)

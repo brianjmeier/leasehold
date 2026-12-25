@@ -60,6 +60,10 @@ permissions, worktree and live leases. Disconnecting this client leaves the
 Tendy's resources running. **Explicitly releasing a lease also releases it
 for the Tendy.** Never copy a Tendy token into project configuration.
 
+Tend says that a Tendy is at work for as long as it is, so its leases are never
+asked for then. Once it rests, they end like any other
+[unused lease](../README.md#when-an-unused-lease-ends).
+
 Use `held` and `lease_wait` to poll for changes. The bridge omits standalone
 administrator tools, notifications and idle countdowns.
 

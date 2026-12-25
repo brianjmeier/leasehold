@@ -105,6 +105,10 @@ const serve = async (pools: Awaited<ReturnType<typeof openPools>>, socket: strin
     }
     if (method === "POST" && parts[0] === "holders" && parts[1] !== undefined && parts[2] === "release")
       return engine.releaseHolder(decodeURIComponent(parts[1]), optString((await body(req)).reason, "reason"))
+    if (method === "POST" && parts[0] === "holders" && parts[1] !== undefined && parts[2] === "using") {
+      engine.atWork(decodeURIComponent(parts[1]))
+      return { ok: true }
+    }
     if (method === "GET" && parts[0] === "events")
       return engine.eventsSince(Number(q("since") ?? 0), q("holder"), ms("timeoutMs", 0), signal)
     if (method === "POST" && parts[0] === "guard")

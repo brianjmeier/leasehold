@@ -86,10 +86,10 @@ describe("taking back", () => {
     const { engine, runner } = setup({ web: proc() })
     const a = engine.ask({ pool: "web", holder: holder("a") })
     await settle()
-    await pass(engine, runner, 11 * MIN)
+    await pass(engine, runner, 21 * MIN)
     await settle()
     assert.equal(engine.lease(a.id).state, "released")
-    assert.match(engine.lease(a.id).reason ?? "", /unused for 10 min/)
+    assert.match(engine.lease(a.id).reason ?? "", /unused for 20 min, and it did not answer within 10 min/)
     assert.equal(runner.stopped.length, 1)
   })
 
@@ -116,7 +116,7 @@ describe("taking back", () => {
     await pass(engine, runner, 9 * MIN)
     assert.equal(engine.lease(a.id).state, "ready", "a count above zero is use")
     runner.activitySeen = "0"
-    await pass(engine, runner, 11 * MIN)
+    await pass(engine, runner, 21 * MIN)
     assert.equal(engine.lease(a.id).state, "released")
   })
 
@@ -133,6 +133,69 @@ describe("taking back", () => {
     assert.equal(engine.lease(a.id).state, "ready")
     await pass(engine, runner, 9 * MIN)
     assert.match(engine.lease(a.id).reason ?? "", /did not answer/)
+  })
+
+  test("browsers that never answer do not hold a pool for ever", async () => {
+    const runner = fake()
+    const engine = new Engine(parseConfig({}, "/tmp/lh"), emptyState(), runner, () => undefined)
+    const ask = (id: string) => engine.ask({ pool: "chrome", holder: holder(id) }).id
+    const held = Array.from({ length: engine.pool("chrome").maxRunning }, (_, i) => ask("h" + i))
+    await settle()
+    const waiter = ask("w")
+    await pass(engine, runner, 21 * MIN)
+    await settle()
+    assert.equal(engine.lease(waiter).state, "ready", "one was asked after ten minutes and did not answer")
+    await pass(engine, runner, 10 * MIN)
+    assert.deepEqual(new Set(held.map((id) => engine.lease(id).state)), new Set(["released"]))
+  })
+
+  test("only one holder is asked to make room for the one who waits", async () => {
+    const { engine, runner } = setup({ web: proc({ maxRunning: 3, idleMs: 60 * MIN }) })
+    const held = ["a", "b", "c"].map((id) => engine.ask({ pool: "web", holder: holder(id) }).id)
+    await settle()
+    engine.ask({ pool: "web", holder: holder("w") })
+    const asked = () => engine.state.events.filter((one) => one.kind === "asked").length
+    await pass(engine, runner, 15 * MIN)
+    assert.equal(asked(), 1)
+    await pass(engine, runner, 6 * MIN)
+    await settle()
+    assert.equal(held.filter((id) => engine.lease(id).state === "released").length, 1)
+    assert.equal(asked(), 1, "nor is the next one while that room comes free")
+  })
+
+  test("a beat that takes long is not time asleep", async () => {
+    const { engine, runner } = setup({
+      web: proc({ idleMs: 15 * MIN, variants: { one: { start: ["s"], activity: { command: "x" } } } }),
+    })
+    const a = engine.ask({ pool: "web", holder: holder("a") })
+    await settle()
+    let finish!: (seen: string) => void
+    runner.activity = () => new Promise((resolve) => (finish = resolve))
+    // The timer goes on while a look inside takes sixteen minutes.
+    const slow = [engine.tick()]
+    for (let i = 0; i < 16; i++) {
+      runner.clock += MIN
+      slow.push(engine.tick())
+    }
+    finish("p1")
+    await Promise.all(slow)
+    runner.activity = async () => "p1"
+    await engine.tick()
+    assert.notEqual(engine.lease(a.id).asked, null, "asked after sixteen minutes awake")
+  })
+
+  test("a holder spared before the clock was set back is asked again in time", async () => {
+    const { engine, runner } = setup({ web: proc({ idleMs: 600 * MIN }) })
+    const a = engine.ask({ pool: "web", holder: holder("a") })
+    await settle()
+    engine.ask({ pool: "web", holder: holder("b") })
+    await pass(engine, runner, 11 * MIN)
+    assert.notEqual(engine.lease(a.id).asked, null)
+    engine.using(a.id)
+    runner.clock -= 365 * 24 * 60 * MIN
+    await engine.tick()
+    await pass(engine, runner, 31 * MIN)
+    assert.notEqual(engine.lease(a.id).asked, null, "spared for half an hour, not for a year")
   })
 
   test("a holder that exits loses its leases", async () => {
@@ -185,7 +248,7 @@ describe("idle policy stop", () => {
     await settle()
     const first = engine.state.instances[engine.lease(a.id).instance as string] as Instance
     assert.equal(first.workdir, `/tmp/lh/leases/${a.id}`)
-    await pass(engine, runner, 11 * MIN)
+    await pass(engine, runner, 21 * MIN)
     await settle()
     assert.equal(engine.lease(a.id).state, "stopped")
     assert.ok(!runner.dirs.includes(first.workdir), "the data stays")
@@ -342,7 +405,7 @@ test("resuming during teardown never deletes an active workdir", async () => {
     new Promise((resolve) => {
       finish = resolve
     })
-  await pass(engine, runner, 11 * MIN)
+  await pass(engine, runner, 21 * MIN)
   assert.equal(engine.using(a.id).state, "queued")
   finish()
   await settle()

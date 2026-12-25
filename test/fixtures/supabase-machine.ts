@@ -110,9 +110,11 @@ export function machine(t: TestContext) {
       servers[project]!.lost = true
       writeFileSync(file, JSON.stringify(servers))
     },
-    // What the database counts from now on. A connection is use, and so are more transactions than before.
-    counts: (transactions: number, connections: number) =>
-      writeFileSync(join(programs, "counters"), `${transactions}|${connections}\n`),
+    // What Postgres answers from now on when it is asked who is at work: a client that said
+    // something this long ago, nobody, or no answer at all.
+    clientSilentFor: (ms: number | null | "fails") => writeFileSync(join(programs, "work"), String(ms ?? "")),
+    // How often it was asked.
+    looks: () => linesOf("looks").length,
     // The commands of the Supabase CLI that fail from now on.
     failing: (...commands: string[]) => writeFileSync(join(programs, "failing"), commands.join("\n")),
   }
