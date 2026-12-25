@@ -105,7 +105,7 @@ block. Ports 45000 to 45099 are held for as long as a build runs, one per block.
 Leasehold copies the project into a private work directory before starting
 the CLI. An idle stop preserves the volume for the next request. The holder
 who asks again gets the same database back as it was, also when the project has
-changed since. The answer says so. To build a fresh one from the project as it is
+changed since. Every answer about it says so. To build a fresh one from the project as it is
 now, release the lease and ask again.
 **Release deletes the leased database and its data.** The original project
 and its normal Supabase stack are separate.
@@ -277,7 +277,8 @@ Some work answers for a holder:
 - **Supabase:** a client with a statement running, also through the REST API once it
   runs for six seconds, or with a transaction open. One that waits, in a
   transaction, for a lock or for its client, counts until it was silent for the
-  whole idle limit. The database is asked only once its holder would be.
+  whole idle limit. A COPY that runs longer than the idle limit can read as silent,
+  since it mostly waits for its client: use `keep` for it. The database is asked only once its holder would be.
 - **Chrome:** its open pages changed.
 - **Other pools:** what the `activity` command says.
 
@@ -325,8 +326,12 @@ rests. Its process, or the host that named it, tells when it has ended. A holder
 with neither is given a day, or twice the idle limit if that is longer, since
 nothing else would ever end its lease. `held` and `leasehold list` show how long a
 database has been stopped, what it takes on disk and what will become of it. A
-stopped one takes no room in its pool. Use disposable databases. Adapt
-the Docker and Supabase examples to an isolated development project before use.
+stopped one takes no room in its pool.
+
+Before you go back to an older version of Leasehold, start or release databases that
+have been stopped for over a day. The older version releases them, with their data.
+
+Use disposable databases. Adapt the Docker and Supabase examples to an isolated development project before use.
 
 ## Embedded TypeScript API
 

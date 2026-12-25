@@ -157,3 +157,27 @@ test("the bridge speaks for its guest after a hook did, and Tend alone for its o
   hearAtWork(home, "a")
   assert.deepEqual(readdirSync(join(home, "at-work")), [])
 })
+
+test("the bridge passes on that a guest's project changed", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "lh-changed-"))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const held = { kind: "ready", needs: "db", connect: {}, projectChanged: true }
+  const session = {
+    attached: false,
+    pools: [{ name: "supabase", variants: ["db"], defaultVariant: "db", description: "" }],
+    peek: async () => held,
+    lease: async () => held,
+    using: async () => undefined,
+    close: async () => undefined,
+  }
+  const holder = { id: "a", pid: null, label: null }
+  const service = tendService(session as unknown as Session, holder, home)
+  const { id } = await service.ask({ pool: "supabase", holder })
+  for (const view of [await service.get(id), await service.using(id), (await service.list())[0]!]) {
+    assert.equal(view.projectChanged, true)
+    assert.match(view.message, new RegExp(`project changed since.*release lease ${id}.*deletes this database`))
+  }
+  held.projectChanged = false
+  assert.doesNotMatch((await service.get(id)).message, /project changed/)
+  await service.close()
+})

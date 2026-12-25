@@ -98,8 +98,8 @@ const serve = async (pools: Awaited<ReturnType<typeof openPools>>, socket: strin
         await engine.waitSettled(id, ms("timeoutMs", 60_000), signal)
         return engine.verified(engine.lease(id))
       }
-      if (method === "POST" && parts[2] === "using") return engine.using(id)
-      if (method === "POST" && parts[2] === "keep") return engine.keep(id, (await body(req)).keep !== false)
+      if (method === "POST" && parts[2] === "using") return service.using(id)
+      if (method === "POST" && parts[2] === "keep") return service.keep(id, (await body(req)).keep !== false)
       if (method === "POST" && parts[2] === "release")
         return engine.release(id, optString((await body(req)).reason, "reason"))
     }

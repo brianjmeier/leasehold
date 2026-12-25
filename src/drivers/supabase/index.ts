@@ -288,7 +288,7 @@ export const clientSilentFor = async (stack: Stack) =>
 // What the data of a running database takes on disk. Read inside, since Docker adds up every volume it has.
 export async function diskMb(stack: Stack): Promise<number> {
   const du = ["du", "-sk", "/var/lib/postgresql/data"]
-  const said = await run("docker", ["exec", "-i", "supabase_db_" + identity(stack), ...du], { timeout: 10_000 })
+  const said = await run("docker", ["exec", "-i", "supabase_db_" + identity(stack), ...du], { timeout: 5_000 })
   const kb = Number(/^\d+/.exec(said)?.[0] ?? NaN)
   if (!Number.isFinite(kb)) throw new Error("Cannot read the size of the database")
   return Math.round(kb / 1024)

@@ -255,7 +255,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
       else
         for (const one of views)
           process.stdout.write(
-            `${one.id}  ${one.pool}/${one.variant}  ${one.state.padEnd(8)}  ${one.holder.label ?? one.holder.id}${one.port === null ? "" : `  :${one.port}`}${one.idleLeftMs === null ? "" : `  idle in ${Math.round(one.idleLeftMs / 60_000)} min`}${one.stoppedForMs === undefined ? "" : `  for ${duration(one.stoppedForMs)}`}${one.diskMb === undefined ? "" : `  ${one.diskMb} MB`}${one.reason === null ? "" : `  (${one.reason})`}\n`,
+            `${one.id}  ${one.pool}/${one.variant}  ${one.state.padEnd(8)}  ${one.holder.label ?? one.holder.id}${one.port === null ? "" : `  :${one.port}`}${one.idleLeftMs === null ? "" : `  idle in ${Math.round(one.idleLeftMs / 60_000)} min`}${one.stoppedForMs === undefined ? "" : `  for ${duration(one.stoppedForMs)}`}${one.diskMb === undefined ? "" : `  ${one.diskMb} MB`}${one.reason === null ? "" : `  (${one.reason})`}${one.projectChanged ? "  its project changed since" : ""}\n`,
           )
       return 0
     }

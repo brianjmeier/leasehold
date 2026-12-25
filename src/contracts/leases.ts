@@ -51,6 +51,12 @@ export type LeaseAsk = {
   readonly keep?: boolean
 }
 
+// Said with every answer about such a database, so that nobody works on an old schema unaware.
+export const projectChangedWords = (lease: string): string =>
+  "Your project changed since this database was made. It is as it was, without the newer migrations, seeds and " +
+  `settings. Apply them to it yourself, or release lease ${lease} and ask again for a fresh one: releasing it ` +
+  "deletes this database and its data."
+
 export type LeaseView = {
   // The database was made from the project as it was before, and does not have what changed since.
   readonly projectChanged?: true

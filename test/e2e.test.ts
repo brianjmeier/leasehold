@@ -287,8 +287,11 @@ describe("leasehold end to end", () => {
     await client.call("GET", `/leases/${id}/wait?timeoutMs=8000`)
     const lease = daemon.engine.lease(id)
     const before = lease.usedAt
-    await guard({ LEASEHOLD_HOME: home, LEASEHOLD_SOCKET: daemon.socket })
-    assert.ok(lease.usedAt > before)
+    // On a busy machine a word can come too late. It is said again before the next command.
+    await until("the holder is heard", async () => {
+      await guard({ LEASEHOLD_HOME: home, LEASEHOLD_SOCKET: daemon.socket })
+      return lease.usedAt > before
+    })
     // Under Tend the bridge speaks for its guest, and nobody else does.
     const spoken = lease.usedAt
     const work = listenAtWork(home, "hooked")

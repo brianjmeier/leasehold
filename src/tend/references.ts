@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import type { Holder, LeaseView } from "../contracts/leases.ts"
+import { projectChangedWords, type Holder, type LeaseView } from "../contracts/leases.ts"
 import type { Held } from "../contracts/tend.ts"
 import { clearEnv, writeEnv } from "../system/env.ts"
 
@@ -56,8 +56,10 @@ export function references(holder: Holder) {
       if (error) throw new Error("Tend lease is ready but the env file could not be updated: " + error)
     }
     const address = outputs?.CDP_URL ?? outputs?.DATABASE_URL ?? outputs?.URL
+    const changed = held.projectChanged === true && state !== "released"
     return {
       id,
+      ...(changed ? { projectChanged: true } : {}),
       pool,
       variant: ref.variant,
       holder,
@@ -70,7 +72,10 @@ export function references(holder: Holder) {
       position: held.waits ? held.waits.ahead + 1 : null,
       idleLeftMs: null,
       asked: null,
-      message: `Tend lease ${id} (${pool}/${ref.variant}) is ${state}.${held.why ? " " + held.why : ""}`,
+      message: [
+        `Tend lease ${id} (${pool}/${ref.variant}) is ${state}.${held.why ? " " + held.why : ""}`,
+        ...(changed ? [projectChangedWords(id)] : []),
+      ].join("\n"),
     }
   }
   return {

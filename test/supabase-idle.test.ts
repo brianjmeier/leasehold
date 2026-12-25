@@ -1,8 +1,11 @@
 import assert from "node:assert/strict"
-import { writeFileSync } from "node:fs"
+import { rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
-import { readState, writeState } from "../src/standalone/runtime.ts"
+import type { LeaseService } from "../src/contracts/leases.ts"
+import { defaultMcpOptions } from "../src/mcp/options.ts"
+import { leaseTools } from "../src/mcp/tools.ts"
+import { localService, readState, writeState } from "../src/standalone/runtime.ts"
 import { leaseholds } from "./fixtures/leaseholds.ts"
 
 const MINUTE = 60_000
@@ -143,6 +146,52 @@ for (const [change, file, text] of [
     assert.equal(engine.view(engine.lease(fresh.id)).projectChanged, undefined)
     assert.ok(!projects().includes(volumes[0]!))
   })
+
+const CHANGED = /project changed since.*releasing it deletes this database and its data/s
+
+// What an agent reads when it calls the tool.
+const toolsOf = async (service: LeaseService) => {
+  const holder = { id: "a", pid: null, label: null }
+  const { tools } = await leaseTools(service, { ...defaultMcpOptions({}), holder, waitMs: 0, pools: ["supabase"] })
+  return async (name: string, input: Record<string, unknown>) =>
+    (await tools.find((one) => one.name === name)!.call(input)).text
+}
+
+for (const how of ["using", "lease", "held"])
+  test(`a changed project is told by ${how} on a stopped database, and by every answer after`, async (t) => {
+    const { engine, lease, beats } = await leased(t)
+    const service = localService(engine, { workspace: lease.launch!.workspace })
+    const call = await toolsOf(service)
+    const asks = (name: string) =>
+      call(name, name === "lease" ? { pool: "supabase", variant: "db" } : name === "held" ? {} : { lease: lease.id })
+    const migration = join(lease.launch!.workspace, "supabase/migrations/2_more.sql")
+    assert.doesNotMatch(await asks("held"), CHANGED)
+    await beats(2, HOUR)
+    await beats(1, ANSWER)
+    assert.equal(lease.state, "stopped")
+    writeFileSync(migration, "select 1;\n")
+    // A host and the HTTP API say `using` without looking at the lease first, as the tool does.
+    assert.match(how === "using" ? (await service.using(lease.id)).message : await asks(how), CHANGED)
+    if (how === "held") await asks("using")
+    await engine.drain()
+    assert.equal(lease.state, "ready")
+    const told = engine.state.events.filter((one) => one.kind === "ready").at(-1)
+    assert.match(told!.message, CHANGED, "and the message that it is ready")
+    for (const name of ["held", "using", "lease", "lease_wait"]) assert.match(await asks(name), CHANGED, name)
+    // Undone, there is nothing to tell any more.
+    rmSync(migration)
+    for (const name of ["held", "using", "lease", "lease_wait"]) assert.doesNotMatch(await asks(name), CHANGED, name)
+  })
+
+test("a database that comes back tells of the change when it is ready, whoever brought it back", async (t) => {
+  const { engine, lease, beats } = await leased(t)
+  await beats(2, HOUR)
+  await beats(1, ANSWER)
+  writeFileSync(join(lease.launch!.workspace, "supabase/migrations/2_more.sql"), "select 1;\n")
+  engine.using(lease.id)
+  await engine.drain()
+  assert.match(engine.view(lease).message, CHANGED)
+})
 
 test("a database that never was built is built from the project as it is", async (t) => {
   const { engine, launch, lease: first, ...one } = await leased(t)

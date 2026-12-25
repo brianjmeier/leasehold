@@ -1,5 +1,5 @@
 import { isMissing, stopStack, clientSilentFor, checkStack, diskMb } from "../../drivers/supabase/index.ts"
-import { chromeSocket } from "../../drivers/index.ts"
+import { chromeSocket, digestOf } from "../../drivers/index.ts"
 import { placement } from "./placement.ts"
 import { orphanSweep } from "./sweep.ts"
 import { randomBytes } from "node:crypto"
@@ -102,7 +102,16 @@ export class Engine {
   instanceOf(lease: Lease) {
     return this.views.instanceOf(lease)
   }
+  // Reads the project a database was built from again, for every answer that hands it out or brings it back.
+  async compareProject(lease: Lease): Promise<void> {
+    if (this.config.pools[lease.pool]?.driver !== "supabase" || !isActive(lease)) return
+    if (lease.instance === null || !lease.launch) return
+    const digest = await digestOf(lease.launch, lease.variant)
+    lease.projectChanged = digest !== lease.launch.digest || undefined
+  }
+
   async verified(lease: Lease): Promise<LeaseView> {
+    await this.compareProject(lease)
     const instance = this.instanceOf(lease)
     if (lease.state === "ready" && instance?.state === "ready") {
       try {
@@ -402,6 +411,7 @@ export class Engine {
   }
 
   private launch(pool: Pool, lease: Lease, slot: number): void {
+    const comesBack = lease.instance !== null
     const id = mint(instancePrefix(this.config.home, pool.name))
     const keepsDir = this.keepsDir(lease)
     const instance: Instance = {
@@ -426,7 +436,11 @@ export class Engine {
     }
     this.state.instances[id] = instance
     this.attach(lease, instance)
-    this.background(this.placement.start(pool, instance).then((result) => this.started(pool, instance, result)))
+    const start = async () => {
+      if (comesBack) await this.compareProject(lease)
+      this.started(pool, instance, await this.placement.start(pool, instance))
+    }
+    this.background(start())
   }
 
   private started(pool: Pool, instance: Instance, started: Started): void {
