@@ -27,6 +27,7 @@ const database = (i: Instance): i is Instance & { leaseId: string; launch: NonNu
   i.driver === "supabase" && !!i.leaseId && !!i.launch
 
 const DAY = 24 * 3_600_000
+const CLEANUP_AT_MOST_MS = 60_000
 const mint = (prefix: string): string => `${prefix}-${randomBytes(4).toString("hex")}`
 
 export class Engine {
@@ -116,9 +117,7 @@ export class Engine {
             "The database stopped. Do not use the saved address. Ask again to resume.",
             "failed",
           )
-          instance.state = "stopped"
-          instance.outputs = {}
-          this.admitAll()
+          this.background(this.takeDown(instance, null, "the database stopped"))
           this.changed()
           return this.view(lease)
         }
@@ -285,12 +284,10 @@ export class Engine {
     lease.asked = null
     if (state !== "stopped") lease.endedAt = this.runner.now()
     if (lease.envFile !== null) this.background(this.runner.clearEnv(lease.envFile, lease.id))
-    // A running writer must exit before its data directory can be removed.
-    if (state !== "stopped" && this.keepsDir(lease) && (instance === null || instance.state === "stopped")) {
-      if (instance && database(instance)) {
-        instance.state = "stopping"
-        this.background(this.takeDown(instance, this.config.pools[lease.pool]?.variants[lease.variant] ?? null))
-      } else this.background(this.runner.removeDir(this.leaseDir(lease)))
+    // The lease's folder says what there is to clean up. Whoever takes the instance down removes it, last.
+    if (state !== "stopped" && (instance === null || instance.state === "stopped")) {
+      if (instance && database(instance)) this.background(this.takeDown(instance, null))
+      else if (this.keepsDir(lease)) this.background(this.runner.removeDir(this.leaseDir(lease)))
     }
     this.emit(lease, kind)
   }
@@ -324,13 +321,7 @@ export class Engine {
           continue
         }
       }
-      if (
-        this.keepsDir(lease) &&
-        Object.values(this.state.instances).some(
-          (one) => one.workdir === this.leaseDir(lease) && one.state === "stopping",
-        )
-      )
-        return
+      if (this.waitsForItself(lease)) continue
       if (!hasCapacity(this.views.running(pool.name), 0, this.state.limits?.[pool.name] ?? pool.maxRunning)) return
       const free = this.placement.freeSlots(pool)
       const previous = this.instanceOf(lease)
@@ -338,6 +329,16 @@ export class Engine {
       if (slot === undefined) return
       this.launch(pool, lease, slot)
     }
+  }
+
+  // A lease that comes back waits until what it had before is closed. No room helps it until then.
+  private waitsForItself(lease: Lease): boolean {
+    return (
+      this.keepsDir(lease) &&
+      Object.values(this.state.instances).some(
+        (one) => one.workdir === this.leaseDir(lease) && one.state === "stopping",
+      )
+    )
   }
 
   private attach(lease: Lease, instance: Instance): void {
@@ -414,10 +415,9 @@ export class Engine {
     if (started.kind === "failed" && started.preserve && database(instance)) {
       // A failed resume cannot authorize deleting a previously usable volume.
       for (const lease of leases) this.end(lease, "stopped", started.why, "failed")
-      instance.state = "stopped"
       instance.reason = started.why
+      this.background(this.takeDown(instance, variant))
       this.changed()
-      this.admitAll()
       return
     }
     if (started.kind === "failed") {
@@ -496,12 +496,15 @@ export class Engine {
         instance.state = "stopped"
         instance.outputs = {}
         instance.cleanupAt = undefined
+        instance.cleanupWhy = undefined
         this.prune()
         this.admitAll()
       } catch (error) {
         // Keep the slot and project metadata until Docker confirms cleanup.
         instance.cleanupTries = (instance.cleanupTries ?? 0) + 1
-        instance.cleanupAt = this.runner.now() + Math.min(60000, 1000 * 2 ** Math.min(6, instance.cleanupTries))
+        instance.cleanupAt =
+          this.runner.now() + Math.min(CLEANUP_AT_MOST_MS, 1000 * 2 ** Math.min(6, instance.cleanupTries))
+        instance.cleanupWhy = (error as Error).message
         process.stderr.write("leasehold: retrying Supabase cleanup: " + String(error) + "\n")
       }
       this.changed()
@@ -548,14 +551,13 @@ export class Engine {
       // Process group IDs can be recycled even during one boot. Verify an inherited
       // marker before adopting a group or sending it any signal from saved state.
       if (database(instance)) {
-        if (instance.state === "stopping") instance.cleanupAt = this.runner.now()
         if (instance.state === "starting") {
-          instance.state = "stopped"
-          for (const lease of this.leasesOn(instance)) {
-            lease.state = "queued"
-            lease.instance = null
-          }
+          // Its build may have left containers on the ports of its slot. The lease stays
+          // tied to it, so that ending the lease ends them too.
+          instance.state = "stopping"
+          for (const lease of this.leasesOn(instance)) lease.state = "queued"
         }
+        if (instance.state === "stopping") instance.cleanupAt = this.runner.now()
         continue
       }
       const groups = marked.get(instance.id) ?? []
@@ -634,8 +636,7 @@ export class Engine {
                 "Database stopped. Do not use the saved address. Ask again to resume.",
                 "failed",
               )
-            instance.state = "stopped"
-            instance.outputs = {}
+            this.background(this.takeDown(instance, null, "the database stopped"))
           }
           continue
         }
@@ -712,7 +713,7 @@ export class Engine {
     for (const pool of Object.values(this.config.pools)) {
       const contention = pool.contention
       if (contention === null) continue
-      const waiter = this.views.queue(pool.name)[0]
+      const waiter = this.views.queue(pool.name).find((one) => !this.waitsForItself(one))
       const ready = Object.values(this.state.leases).filter((one) => one.pool === pool.name && one.state === "ready")
       for (const one of ready) if (one.asked?.for !== waiter?.id) one.asked = null
       const open = ready.filter((one) => one.asked !== null)

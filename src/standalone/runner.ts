@@ -1,6 +1,7 @@
 import { chromeSocket } from "../drivers/index.ts"
 import { pidAlive } from "../system/process.ts"
 import { writeEnv, clearEnv } from "../system/env.ts"
+import { systemPorts } from "../system/ports.ts"
 import { CHROME_PATHS, PLAYWRIGHT_BINARIES } from "../core/chrome.ts"
 // The machine side of the engine: processes, ports, files.
 import { execFile, execFileSync, spawn } from "node:child_process"
@@ -130,7 +131,7 @@ export const systemRunner = (opts: { readonly bootId?: string } = {}): Runner =>
     bootId: () => boot,
     holderAlive: pidAlive,
 
-    portFree: async (port) => !(await tcpOpen("127.0.0.1", port, 500)),
+    ...systemPorts,
 
     freePort: () =>
       new Promise((resolve, reject) => {

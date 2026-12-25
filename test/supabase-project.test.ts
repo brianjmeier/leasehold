@@ -7,12 +7,15 @@ import {
   causeOf,
   configProblemOf,
   connectOf,
+  containerOn,
   contentPathsOf,
   databaseLinesOf,
   isPortTaken,
   migrationProblemOf,
+  portsOf,
   rewriteConfig,
   seedPathsOf,
+  takenPortOf,
 } from "../src/drivers/supabase/project.ts"
 
 const RERUN = "Try rerunning the command with --debug to troubleshoot the error."
@@ -151,6 +154,19 @@ describe("what a failed start says", () => {
     )
     assert.equal(isPortTaken("Bind for 0.0.0.0:55022 failed: port is already allocated"), true)
     assert.equal(isPortTaken("ERROR: the migration broke"), false)
+    for (const line of [
+      "Bind for 0.0.0.0:35022 failed: port is already allocated",
+      "failed to bind host port 0.0.0.0:35022/tcp: address already in use",
+      "listen tcp4 127.0.0.1:35022: bind: address already in use",
+      "listen tcp [::]:35022: bind: address already in use",
+    ])
+      assert.equal(takenPortOf("service at 10.0.0.1:5432 is up\n" + line), 35022, line)
+    assert.equal(takenPortOf("address already in use"), null)
+  })
+
+  test("the container that publishes a port is found, in a range too", () => {
+    const rows = ["quiet|", "db|0.0.0.0:35022->5432/tcp, [::]:35022->5432/tcp", "mail|0.0.0.0:35024-35026->1024-1026/tcp"]
+    assert.deepEqual([35022, 35025, 5432].map((port) => containerOn(rows, port)), ["db", "mail", null])
   })
 })
 
@@ -217,6 +233,13 @@ describe("the folder a database is built from", () => {
       ),
     )
     assert.ok(moved('project_id = """\nshop"""\n')?.includes("does not read as TOML"))
+  })
+
+  test("mail gets a port of the block when the config sets none, which the CLI would give a fixed one", () => {
+    const plain = 'project_id = "shop"\n[api]\nport = 54321\n[db]\nport = 54322\n'
+    const sections = ["", "[inbucket]\nenabled = true\n", "[local_smtp] # mail\nenabled = true\n"]
+    for (const config of [...sections, "[inbucket]\nport = 54324\n", "[local_smtp]\nport = 54324\n"])
+      assert.deepEqual([...portsOf(plain + config, 3)].sort(), [35321, 35322, 35324], config)
   })
 
   test("the seed files are the ones its config names, ./seed.sql when it names none", () => {

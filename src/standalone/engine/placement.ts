@@ -44,18 +44,19 @@ export function placement(state: State, runner: Runner) {
     let started: Started
     try {
       if (instance.driver === "supabase" && instance.launch && instance.leaseId) {
-        const tried = new Set<number>()
+        const tried = new Set([instance.slot])
         const stack = instance as Instance & { leaseId: string; launch: NonNullable<Instance["launch"]> }
-        const move = async () => {
-          tried.add(instance.slot)
+        const another = () => {
           const slot = freeSlots(pool, instance).find((one) => !tried.has(one))
           if (slot === undefined) return false
+          tried.add(slot)
           instance.slot = slot
           instance.port = portOf(pool, slot)
           return true
         }
         const resume = await hasManifest(stack)
-        const result = await startStack(stack, move, () => instance.state === "starting").catch((error: Error) => ({
+        const place = { ports: runner, another }
+        const result = await startStack(stack, place, () => instance.state === "starting").catch((error: Error) => ({
           kind: "failed" as const,
           why: error.message,
           preserve: resume,

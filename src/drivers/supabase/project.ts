@@ -65,6 +65,9 @@ export const excludedFor = (needs: Needs): readonly string[] =>
 
 export const portBase = (block: number): number => 35_000 + 100 * block
 
+// One port past the blocks for each of them: whoever listens on it is building in that block.
+export const claimPort = (block: number): number => portBase(BLOCKS) + block
+
 export const rewriteConfig = (config: string, project: string, block: number): string =>
   config
     .split("\n")
@@ -110,12 +113,29 @@ export const configProblemOf = (moved: string, project: string, block: number): 
   return null
 }
 
+// The section of the mail server, by the name the CLI gives it now and the one before.
+const MAIL = ["local_smtp", "inbucket"] as const
+
+// Without a port here the CLI publishes mail on a fixed one, which is the same in every block.
+const withMailPort = (config: string): string => {
+  const read = tomlOf(config)
+  if (typeof read === "string") return config
+  const section = MAIL.find((name) => read[name] !== undefined)
+  if (section === undefined) return `${config}\n[inbucket]\nport = 54324\n`
+  const settings = read[section]
+  if (isRecord(settings) && settings.port !== undefined) return config
+  return config.replace(new RegExp(`^[ \\t]*\\[${section}\\][ \\t]*(?:#.*)?$`, "m"), "$&\nport = 54324")
+}
+
 export const movedConfig = (config: string, project: string, block: number): string => {
-  const moved = rewriteConfig(config, project, block)
+  const moved = rewriteConfig(withMailPort(config), project, block)
   const problem = configProblemOf(moved, project, block)
   if (problem !== null) throw new Error(problem)
   return moved
 }
+
+export const portsOf = (config: string, block: number): readonly number[] =>
+  portsIn(tomlOf(movedConfig(config, "leasehold", block)), "").map(([, port]) => port as number)
 
 export const seedPathsOf = (config: string): readonly string[] => {
   const section = /^\[db\.seed\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(config)?.[1] ?? ""
@@ -174,6 +194,13 @@ export const databaseLinesOf = (logs: string): string =>
   clip(linesOf(logs).filter(isDatabaseTrouble).slice(-3).join("\n"), DATABASE_SAID_AT_MOST)
 
 export const isPortTaken = (said: string): boolean => PORT_TAKEN.some((words) => said.includes(words))
+
+// The port the line about it names, such as "Bind for 0.0.0.0:55022 failed".
+export const takenPortOf = (said: string): number | null => {
+  const line = said.split("\n").find(isPortTaken) ?? ""
+  const port = /(?:\d+(?:\.\d+){3}|\[[0-9a-f:]*\]):(\d+)/i.exec(line)?.[1]
+  return port === undefined ? null : Number(port)
+}
 
 const named = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value : null)
 
@@ -249,6 +276,8 @@ export const signedFor = (token: string, secret: string): boolean => {
   return createHmac("sha256", secret).update(`${header}.${payload}`).digest("base64url") === signature
 }
 
+export const isInBlock = (port: number, block: number): boolean => port >= portBase(block) && port < portBase(block + 1)
+
 const inBlock = (address: string, block: number, protocols: readonly string[]): boolean => {
   const url = URL.parse(address)
   return (
@@ -256,14 +285,21 @@ const inBlock = (address: string, block: number, protocols: readonly string[]): 
     protocols.includes(url.protocol) &&
     !url.search &&
     !url.hash &&
-    Number(url.port) >= portBase(block) &&
-    Number(url.port) < portBase(block) + 100
+    isInBlock(Number(url.port), block)
   )
 }
 
 export const belongsTo = (connect: Connect, block: number): boolean =>
   inBlock(connect.dbUrl, block, ["postgresql:", "postgres:"]) &&
   (connect.needs === "db" || inBlock(connect.apiUrl, block, ["http:", "https:"]))
+
+// The container that publishes the port, among rows of "name|0.0.0.0:35022->5432/tcp, 0.0.0.0:80-81->80-81/tcp".
+export const containerOn = (rows: readonly string[], port: number): string | null => {
+  const publishes = (row: string) =>
+    [...row.matchAll(/:(\d+)(?:-(\d+))?->/g)].some(([, from, to]) => port >= Number(from) && port <= Number(to ?? from))
+  const row = rows.find(publishes)
+  return row?.split("|")[0] ?? null
+}
 
 export const serves = (rows: readonly string[], container: string, address: string, target: number): boolean => {
   const url = URL.parse(address)

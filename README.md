@@ -97,6 +97,11 @@ copy of the Supabase project, its own ports and a verified PostgreSQL login.
 > to verify a migration, then release only that lease. Keep connection
 > strings and API keys out of chat and logs.
 
+Each database gets a block of 100 ports between 35000 and 44999. Before a build
+starts, Leasehold checks that every port the project asks for is free and keeps
+other builds out of the block. A port taken meanwhile moves the lease to the next
+block. Ports 45000 to 45099 are held for as long as a build runs, one per block.
+
 Leasehold copies the project into a private work directory before starting
 the CLI. An idle stop preserves the volume for the next request. A changed
 project or recipe rebuilds the lease on the next request.

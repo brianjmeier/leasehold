@@ -63,6 +63,10 @@ export class Views {
   ): string {
     const what = `${lease.variant} ${lease.pool}`
     const pool = this.config.pools[lease.pool]
+    if (lease.state === "queued" && instance?.state === "stopping") {
+      const why = instance.cleanupWhy === undefined ? "" : ` That keeps failing (${instance.cleanupWhy}), and is tried again.`
+      return `Lease ${lease.id}: your ${what} waits for its earlier containers to close.${why} You will be told when it is ready; do not start one yourself.`
+    }
     if (lease.state === "queued") {
       const most = this.state.limits?.[lease.pool] ?? pool?.maxRunning ?? 0
       return `Lease ${lease.id}: your ${what} waits for room (${this.running(lease.pool)} of ${most} running, you are number ${position} in line). You will be told when it is ready; do not start one yourself.`

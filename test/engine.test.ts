@@ -8,75 +8,10 @@ import {
   Engine,
   guardCommand,
   type Instance,
-  type Runner,
-  type Started,
 } from "../src/standalone/engine/index.ts"
+import { fake, pass, settle } from "./fixtures/runner.ts"
 
 const MIN = 60_000
-
-type Fake = Runner & {
-  clock: number
-  dead: Set<number>
-  gone: Set<string>
-  busy: Set<number>
-  stopped: string[]
-  kills: number[][]
-  rss: Map<string, number>
-  activitySeen: string | null
-  marks: Map<string, number[]>
-  pending: Map<string, (started: Started) => void>
-  manual: boolean
-  dirs: string[]
-}
-
-const fake = (): Fake => {
-  let pgid = 1000
-  const runner: Fake = {
-    clock: 1_000_000,
-    dead: new Set(),
-    gone: new Set(),
-    busy: new Set(),
-    stopped: [],
-    kills: [],
-    rss: new Map(),
-    activitySeen: null,
-    marks: new Map(),
-    pending: new Map(),
-    manual: false,
-    dirs: [],
-    now: () => runner.clock,
-    bootId: () => "boot-1",
-    holderAlive: (pid) => !runner.dead.has(pid),
-    portFree: async (port) => !runner.busy.has(port),
-    freePort: async () => 40_000,
-    start: (instance: Instance) => {
-      pgid += 1
-      const mine = pgid
-      if (runner.manual) return new Promise((resolve) => runner.pending.set(instance.id, resolve))
-      return Promise.resolve({ kind: "started", pgid: mine, boot: "boot-1" })
-    },
-    stop: async (instance) => {
-      runner.stopped.push(instance.id)
-    },
-    alive: (instance) => !runner.gone.has(instance.id),
-    activity: async () => runner.activitySeen,
-    memoryMb: async (instance) => runner.rss.get(instance.id) ?? null,
-    marked: async () => runner.marks,
-    killGroups: (pgids) => {
-      runner.kills.push([...pgids])
-    },
-    shell: async () => ({ ok: true, out: "" }),
-    writeEnv: async () => null,
-    clearEnv: async () => undefined,
-    removeDir: async (path) => {
-      runner.dirs.push(path)
-    },
-    resolve: async (name) => (name === "chrome" ? "/bin/chrome" : null),
-  }
-  return runner
-}
-
-const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
 const setup = (pools: Record<string, unknown>, top: Record<string, unknown> = {}) => {
   const config = parseConfig({ builtins: false, sweepGraceMs: 0, ...top, pools }, "/tmp/lh")
@@ -151,11 +86,10 @@ describe("taking back", () => {
     const { engine, runner } = setup({ web: proc() })
     const a = engine.ask({ pool: "web", holder: holder("a") })
     await settle()
-    runner.clock += 11 * MIN
-    await engine.tick()
+    await pass(engine, runner, 11 * MIN)
     await settle()
     assert.equal(engine.lease(a.id).state, "released")
-    assert.match(engine.lease(a.id).reason ?? "", /unused for 11 min/)
+    assert.match(engine.lease(a.id).reason ?? "", /unused for 10 min/)
     assert.equal(runner.stopped.length, 1)
   })
 
@@ -163,8 +97,7 @@ describe("taking back", () => {
     const { engine, runner } = setup({ web: proc() })
     const a = engine.ask({ pool: "web", holder: holder("a"), keep: true })
     await settle()
-    runner.clock += 60 * MIN
-    await engine.tick()
+    await pass(engine, runner, 60 * MIN)
     assert.equal(engine.lease(a.id).state, "ready")
   })
 
@@ -177,16 +110,13 @@ describe("taking back", () => {
     runner.clock += 6 * MIN
     runner.activitySeen = "p1|p2"
     await engine.tick()
-    runner.clock += 6 * MIN
-    await engine.tick()
+    await pass(engine, runner, 6 * MIN)
     assert.equal(engine.lease(a.id).state, "ready", "used 6 min ago")
     runner.activitySeen = "3"
-    runner.clock += 9 * MIN
-    await engine.tick()
+    await pass(engine, runner, 9 * MIN)
     assert.equal(engine.lease(a.id).state, "ready", "a count above zero is use")
     runner.activitySeen = "0"
-    runner.clock += 11 * MIN
-    await engine.tick()
+    await pass(engine, runner, 11 * MIN)
     assert.equal(engine.lease(a.id).state, "released")
   })
 
@@ -240,8 +170,7 @@ describe("idle policy stop", () => {
     await settle()
     const first = engine.state.instances[engine.lease(a.id).instance as string] as Instance
     assert.equal(first.workdir, `/tmp/lh/leases/${a.id}`)
-    runner.clock += 11 * MIN
-    await engine.tick()
+    await pass(engine, runner, 11 * MIN)
     await settle()
     assert.equal(engine.lease(a.id).state, "stopped")
     assert.ok(!runner.dirs.includes(first.workdir), "the data stays")
@@ -264,17 +193,16 @@ describe("contention", () => {
     })
     const a = engine.ask({ pool: "web", holder: holder("a") })
     await settle()
-    runner.clock += MIN
+    await pass(engine, runner, MIN)
     const b = engine.ask({ pool: "web", holder: holder("b") })
     await settle()
-    runner.clock += 6 * MIN
+    await pass(engine, runner, 6 * MIN)
     const c = engine.ask({ pool: "web", holder: holder("c") })
     await engine.tick()
     assert.equal(engine.lease(a.id).asked?.for, c.id)
     assert.equal(engine.lease(b.id).asked, null)
     assert.match(engine.view(engine.lease(a.id)).message, /Someone is waiting/)
-    runner.clock += 11 * MIN
-    await engine.tick()
+    await pass(engine, runner, 11 * MIN)
     await settle()
     await settle()
     assert.equal(engine.lease(a.id).state, "released")
@@ -291,10 +219,10 @@ describe("contention", () => {
     })
     const a = engine.ask({ pool: "web", holder: holder("a") })
     await settle()
-    runner.clock += MIN
+    await pass(engine, runner, MIN)
     const b = engine.ask({ pool: "web", holder: holder("b") })
     await settle()
-    runner.clock += 6 * MIN
+    await pass(engine, runner, 6 * MIN)
     engine.ask({ pool: "web", holder: holder("c") })
     await engine.tick()
     engine.using(a.id)
@@ -399,8 +327,7 @@ test("resuming during teardown never deletes an active workdir", async () => {
     new Promise((resolve) => {
       finish = resolve
     })
-  runner.clock += 11 * MIN
-  await engine.tick()
+  await pass(engine, runner, 11 * MIN)
   assert.equal(engine.using(a.id).state, "queued")
   finish()
   await settle()

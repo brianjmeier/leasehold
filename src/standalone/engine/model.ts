@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { resolve } from "node:path"
 import type { Launch, Asked, Holder, LeaseEvent, LeaseState, LeaseView } from "../../contracts/leases.ts"
+import type { Ports } from "../../system/ports.ts"
 import type { Variant } from "../config.ts"
 
 export type Lease = {
@@ -30,6 +31,8 @@ export type Instance = {
   checkout?: LeaseView["checkout"]
   cleanupAt?: number
   cleanupTries?: number
+  // Why the last try to take it down failed.
+  cleanupWhy?: string
   readonly id: string
   readonly pool: string
   readonly variant: string
@@ -67,11 +70,10 @@ export type Started =
 
 export type Vars = Readonly<Record<string, string>>
 
-export interface Runner {
+export interface Runner extends Ports {
   now(): number
   bootId(): string
   holderAlive(pid: number): boolean
-  portFree(port: number): Promise<boolean>
   freePort(): Promise<number>
   // Starts the variant and waits until its ready check passes, or fails.
   start(instance: Instance, variant: Variant, vars: Vars): Promise<Started>
