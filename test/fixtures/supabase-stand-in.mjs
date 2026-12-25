@@ -26,6 +26,14 @@ const fail = (why) => {
   process.exit(1)
 }
 
+// The API of a project that starts one, which has keys in its config.
+const apiOf = (config) =>
+  config.includes("publishable_key") && {
+    port: /\[api\]\nport=(\d+)/.exec(config)[1],
+    publishable: /publishable_key = "(.*)"/.exec(config)[1],
+    secret: /secret_key = "(.*)"/.exec(config)[1],
+  }
+
 if (basename(process.argv[1]) === "supabase") {
   if (said("failing").includes(args[0])) fail(args[0] + " does not work here")
   const project = join(args[args.indexOf("--workdir") + 1], "supabase")
@@ -47,7 +55,7 @@ if (basename(process.argv[1]) === "supabase") {
     if (other || said("grabbed").includes(port))
       fail(`failed to start docker container: Bind for 0.0.0.0:${port} failed: port is already allocated`)
     // The real CLI leaves a running project as it is, on the ports it has.
-    if (!servers[id]?.running) servers[id] = { roles, ...servers[id], port, running: true, lost: false }
+    if (!servers[id]?.running) servers[id] = { roles, ...servers[id], port, api: apiOf(config), running: true, lost: false }
     save()
   }
   if (args[0] === "stop") {
@@ -55,7 +63,16 @@ if (basename(process.argv[1]) === "supabase") {
     save()
   }
   if (args[0] === "status")
-    console.log(JSON.stringify({ DB_URL: `postgresql://postgres:postgres@127.0.0.1:${servers[id].port}/postgres` }))
+    console.log(
+      JSON.stringify({
+        DB_URL: `postgresql://postgres:postgres@127.0.0.1:${servers[id].port}/postgres`,
+        ...(servers[id].api && {
+          API_URL: "http://127.0.0.1:" + servers[id].api.port,
+          PUBLISHABLE_KEY: servers[id].api.publishable,
+          SECRET_KEY: servers[id].api.secret,
+        }),
+      }),
+    )
   process.exit(0)
 }
 
@@ -66,7 +83,10 @@ if (args[0] === "ps") {
   const names = args[args.indexOf("--format") + 1] === "{{.Names}}"
   for (const [name, one] of up)
     if (args[1] === "-aq") console.log(idOf(name))
-    else console.log(`supabase_${one.lost ? "kong" : "db"}_${name}` + (names ? "" : `|0.0.0.0:${one.port}->5432/tcp`))
+    else {
+      console.log(`supabase_${one.lost ? "kong" : "db"}_${name}` + (names ? "" : `|0.0.0.0:${one.port}->5432/tcp`))
+      if (one.api) console.log(`supabase_kong_${name}` + (names ? "" : `|0.0.0.0:${one.api.port}->8000/tcp`))
+    }
 }
 if (args[0] === "volume" && args[1] === "ls" && servers[label]) console.log(idOf(label))
 if (args[0] === "volume" && args[1] === "rm") {

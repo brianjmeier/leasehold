@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs"
@@ -20,7 +21,7 @@ const PATH = process.env.PATH
 export const STATIC = "static"
 
 export function machine(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "lh-stack-"))
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "lh-stack-")))
   const programs = join(root, "bin")
   mkdirSync(programs)
   for (const name of ["docker", "supabase"])
@@ -43,12 +44,12 @@ export function machine(t: TestContext) {
     )
     return workspace
   }
-  const stackOf = async (leaseId: string, workspace: string, checkout: unknown) => ({
+  const stackOf = async (leaseId: string, workspace: string, checkout: unknown, variant: "db" | "auth" = "db") => ({
     leaseId,
     workdir: join(root, "leases", leaseId),
-    variant: "db",
+    variant,
     slot: 0,
-    launch: { workspace, checkout, digest: (await inspect({ workspace, checkout }, "db")).digest },
+    launch: { workspace, checkout, digest: (await inspect({ workspace, checkout }, variant)).digest },
   })
   const start = (stack: Awaited<ReturnType<typeof stackOf>>) =>
     startStack(stack, { ports: portsOf(), another: () => false })

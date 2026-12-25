@@ -5,6 +5,7 @@ import { join } from "node:path"
 import type { TestContext } from "node:test"
 import { parseConfig } from "../../src/standalone/config.ts"
 import { emptyState, Engine, type State } from "../../src/standalone/engine/index.ts"
+import { localService } from "../../src/standalone/runtime.ts"
 import type { Ports } from "../../src/system/ports.ts"
 import { fake } from "./runner.ts"
 import { machine, portsOf } from "./supabase-machine.ts"
@@ -30,6 +31,13 @@ export function leaseholds(t: TestContext, ports: Ports = portsOf()) {
       const { launch } = await checkout
       return { pool: "supabase", variant: "db", holder: { id: holder, pid: null, label: null }, launch }
     }
+    // Asks as a client does: its project is read again each time.
+    const service = localService(engine)
+    const lease = async (holder: string) => {
+      const { launch: before } = await launch(holder)
+      const asks = { pool: "supabase", variant: "db", holder: { id: holder, pid: null, label: null } }
+      return service.ask({ ...asks, launch: { workspace: before.workspace } })
+    }
     const ask = async (holder: string) => engine.ask(await launch(holder)).id
     const portOf = (id: string) => {
       const { state, port, reason } = engine.view(engine.lease(id))
@@ -45,7 +53,7 @@ export function leaseholds(t: TestContext, ports: Ports = portsOf()) {
     const pass = async (span: number) => {
       for (let left = span; left > 0; left -= LONGEST_BEAT) await beat(Math.min(left, LONGEST_BEAT))
     }
-    return { engine, runner, launch, ask, portOf, holding, beat, pass }
+    return { engine, runner, launch, lease, ask, portOf, holding, beat, pass }
   }
   return { ...host, open }
 }

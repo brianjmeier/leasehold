@@ -1,5 +1,10 @@
 import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, test } from "node:test"
+import { setTimeout as delay } from "node:timers/promises"
+import { openPools } from "../src/standalone/runtime.ts"
 
 import { parseConfig } from "../src/standalone/config.ts"
 import {
@@ -163,6 +168,20 @@ describe("taking back", () => {
     assert.equal(asked(), 1, "nor is the next one while that room comes free")
   })
 
+  test("a pool that spares whoever does not answer one who waits still ends idle leases", async () => {
+    const { engine, runner } = setup({
+      web: proc({ idleMs: 30 * MIN, contention: { unanswered: "spare", spareMs: 5 * MIN } }),
+    })
+    const a = engine.ask({ pool: "web", holder: holder("a") })
+    await settle()
+    const b = engine.ask({ pool: "web", holder: holder("b") })
+    await pass(engine, runner, 21 * MIN)
+    assert.deepEqual([engine.lease(a.id).state, engine.lease(b.id).state], ["ready", "queued"], "spared")
+    engine.release(b.id)
+    await pass(engine, runner, 20 * MIN)
+    assert.match(engine.lease(a.id).reason ?? "", /unused for/)
+  })
+
   test("a beat that takes long is not time asleep", async () => {
     const { engine, runner } = setup({
       web: proc({ idleMs: 15 * MIN, variants: { one: { start: ["s"], activity: { command: "x" } } } }),
@@ -239,6 +258,27 @@ describe("taking back", () => {
     await settle()
     assert.deepEqual(runner.stopped, [instance])
   })
+})
+
+test("the timer goes on while a look inside takes long", async () => {
+  const home = mkdtempSync(join(tmpdir(), "lh-timer-"))
+  const web = proc({ variants: { one: { start: ["s"], activity: { command: "x" } } } })
+  const config = parseConfig({ tickMs: 50, builtins: false, pools: { web } }, home)
+  const runner = fake()
+  let finish!: (seen: string) => void
+  runner.activity = () => new Promise((resolve) => (finish = resolve))
+  const pools = await openPools(config, runner)
+  try {
+    pools.engine.ask({ pool: "web", holder: holder("a") })
+    await delay(200)
+    runner.clock += MIN
+    await delay(200)
+    assert.equal(pools.engine.state.beatAt, runner.clock)
+  } finally {
+    finish("p1")
+    await pools.close()
+    rmSync(home, { recursive: true, force: true })
+  }
 })
 
 describe("idle policy stop", () => {

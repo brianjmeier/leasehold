@@ -162,3 +162,12 @@ test("an env file that is a folder is refused before anything starts", async (t)
   mkdirSync(join(workspace, "apps/web"), { recursive: true })
   await assert.rejects(stackOf("l-00000001", workspace, { ...RECIPE, otherEnvFiles: { "apps/web": {} } }), /apps\/web/)
 })
+
+test("a stack with an API comes back with the same keys", async (t) => {
+  const { checkoutOf, stackOf, start } = machine(t)
+  const stack = await stackOf("l-00000001", checkoutOf("one"), undefined, "auth")
+  const { outputs } = await start(stack)
+  assert.match(outputs.SUPABASE_SERVICE_ROLE_KEY!, /^sb_secret_/)
+  await stopStack(stack, true)
+  assert.deepEqual((await start(stack)).outputs, outputs)
+})

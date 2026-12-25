@@ -12,6 +12,7 @@ import {
   instancePrefix,
   isActive,
   isLive,
+  stoppedKeptMs,
   varsOf,
   RUNNING,
   LeaseError,
@@ -173,22 +174,24 @@ export class Engine {
         `pool ${pool.name} has no variant ${variant}; it has ${Object.keys(pool.variants).join(", ")}`,
       )
     if (ask.holder.id.trim() === "") throw new LeaseError("a lease needs a holder id")
-    if (pool.driver === "supabase" && !ask.launch?.digest)
-      throw new LeaseError("Supabase requires a verified workspace")
     let held = Object.values(this.state.leases).find(
       (one) => isActive(one) && one.holder.id === ask.holder.id && one.pool === pool.name && one.variant === variant,
     )
-    if (
-      held &&
+    const changed =
+      held !== undefined &&
       (held.launch?.digest !== ask.launch?.digest ||
         (pool.driver === "server" &&
           (held.launch?.workspace !== ask.launch?.workspace || held.launch?.command !== ask.launch?.command)))
-    ) {
-      if (held.launch?.workspace !== ask.launch?.workspace)
-        throw new LeaseError("Release this lease before changing its workspace")
+    if (held && changed && held.launch?.workspace !== ask.launch?.workspace)
+      throw new LeaseError("Release this lease before changing its workspace")
+    if (held && pool.driver === "supabase" && held.instance !== null) held.projectChanged = changed || undefined
+    else if (held && changed && !ask.launch?.problem) {
+      // Nothing is lost: a server has no data here, and this database was not built yet.
       this.release(held.id, "the workspace inputs changed")
       held = undefined
     }
+    if (held === undefined && pool.driver === "supabase" && !ask.launch?.digest)
+      throw new LeaseError(ask.launch?.problem ?? "Supabase requires a verified workspace")
     if (held !== undefined) {
       if (ask.envFile != null && held.envFile !== ask.envFile)
         throw new LeaseError("release the current lease before choosing another env file")
@@ -734,7 +737,7 @@ export class Engine {
       if (lease.holder.pid !== null && !this.runner.holderAlive(lease.holder.pid))
         this.end(lease, "released", `its holder (pid ${lease.holder.pid}) exited`, "reaped")
       else if (pool === undefined) this.end(lease, "failed", "its pool is no longer in the config", "failed")
-      else if (lease.state === "stopped" && now - lease.usedAt >= Math.max(DAY, pool.idleMs * 2))
+      else if (lease.state === "stopped" && now - lease.usedAt >= stoppedKeptMs(pool))
         this.end(lease, "released", `stopped and unused for ${duration(now - lease.usedAt)}`, "reaped")
     }
     this.askTheQuiet(now, busy)
