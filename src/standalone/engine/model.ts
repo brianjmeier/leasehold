@@ -53,8 +53,10 @@ export type Instance = {
 
 export type State = {
   limits?: Record<string, number>
-  // When the last beat began. None in what versions before this field saved.
+  // When the timer last ticked. None in what versions before this field saved.
   beatAt?: number
+  // The latest stretches nobody watched, by when each ended.
+  unseen?: { readonly until: number; readonly ms: number }[]
   leases: Record<string, Lease>
   instances: Record<string, Instance>
   seq: number

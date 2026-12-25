@@ -68,7 +68,7 @@ export async function leaseTools(client: LeaseService, options: McpOptions) {
   const tools: Tool[] = [
     {
       name: name("lease"),
-      description: `Lease a resource from this machine's shared pools instead of starting it yourself. Pools:\n${poolLines}\nIt answers once the resource is ready (or after waitMs with the lease as it stands: then call ${name("lease_wait")}). Asking again for the same pool and variant returns the lease you already hold. Unused leases are taken back on their own; release yours when done.`,
+      description: `Lease a resource from this machine's shared pools instead of starting it yourself. Pools:\n${poolLines}\nIt answers once the resource is ready (or after waitMs with the lease as it stands: then call ${name("lease_wait")}). Asking again for the same pool and variant returns the lease you already hold. You are asked for a lease you do not seem to need, and it is taken back without an answer; release yours when done.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -84,7 +84,7 @@ export async function leaseTools(client: LeaseService, options: McpOptions) {
           },
           keep: {
             type: "boolean",
-            description: "Exempt it from idle reclaim. Use only for long work that does not touch it for a while.",
+            description: "Hold it without being asked for it. Use only for long work that does not touch it for a while.",
           },
           waitMs: {
             type: "number",
@@ -132,7 +132,7 @@ export async function leaseTools(client: LeaseService, options: McpOptions) {
     },
     {
       name: name("held"),
-      description: "What you hold: each lease with its state, connection values and time left before idle reclaim.",
+      description: "What you hold: each lease with its state, connection values and the time left until you are asked whether you still need it.",
       inputSchema: {
         type: "object",
         properties: options.admin ? { everyone: { type: "boolean" } } : {},
@@ -169,7 +169,7 @@ export async function leaseTools(client: LeaseService, options: McpOptions) {
     },
     {
       name: name("keep"),
-      description: "Keep a lease from idle reclaim (keep: true), or let idle reclaim take it again (keep: false).",
+      description: "Hold a lease without being asked whether you still need it (keep: true), or end that (keep: false).",
       inputSchema: {
         type: "object",
         properties: { lease: { type: "string" }, keep: { type: "boolean" } },

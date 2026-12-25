@@ -14,19 +14,23 @@ export const LONGEST_BEAT = 3_600_000
 // One Leasehold per home, on the ports and containers of one machine.
 export function leaseholds(t: TestContext, ports: Ports = portsOf()) {
   const host = machine(t)
-  const open = (home: string, state: State = emptyState()) => {
+  const open = (home: string, state: State = emptyState(), supabase: Record<string, unknown> = {}) => {
     const path = join(host.root, home)
     mkdirSync(path, { recursive: true })
     // Beats this far apart are ordinary ones, so that hours pass in a few of them.
-    const config = parseConfig({ builtins: true, sweepEveryMs: 3_600_000, tickMs: LONGEST_BEAT / 3 }, path)
+    const config = parseConfig({ sweepEveryMs: 3_600_000, tickMs: LONGEST_BEAT / 3, pools: { supabase } }, path)
     const runner = { ...fake(), ...ports }
     runner.now = () => runner.clock
     runner.removeDir = (folder) => rm(folder, { recursive: true, force: true })
     const engine = new Engine(config, state, runner, () => undefined)
-    const ask = async (holder: string) => {
-      const { launch } = await host.stackOf(holder, host.checkoutOf(home + "-" + holder), undefined)
-      return engine.ask({ pool: "supabase", variant: "db", holder: { id: holder, pid: null, label: null }, launch }).id
+    const launches: Record<string, ReturnType<typeof host.stackOf>> = {}
+    // What a holder asks with, from the same checkout each time.
+    const launch = async (holder: string) => {
+      const checkout = (launches[holder] ??= host.stackOf(holder, host.checkoutOf(home + "-" + holder), undefined))
+      const { launch } = await checkout
+      return { pool: "supabase", variant: "db", holder: { id: holder, pid: null, label: null }, launch }
     }
+    const ask = async (holder: string) => engine.ask(await launch(holder)).id
     const portOf = (id: string) => {
       const { state, port, reason } = engine.view(engine.lease(id))
       assert.equal(state, "ready", String(reason))
@@ -41,7 +45,7 @@ export function leaseholds(t: TestContext, ports: Ports = portsOf()) {
     const pass = async (span: number) => {
       for (let left = span; left > 0; left -= LONGEST_BEAT) await beat(Math.min(left, LONGEST_BEAT))
     }
-    return { engine, runner, ask, portOf, holding, beat, pass }
+    return { engine, runner, launch, ask, portOf, holding, beat, pass }
   }
   return { ...host, open }
 }

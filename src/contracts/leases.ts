@@ -3,7 +3,9 @@ export type Holder = { readonly id: string; readonly pid: number | null; readonl
 // stopped: idle under idlePolicy "stop": nothing runs, but the lease and its workdir stay.
 export type LeaseState = "queued" | "starting" | "ready" | "stopped" | "released" | "failed"
 
-export type Asked = { readonly at: number; readonly for: string }
+// A holder is asked whether it still needs its lease: for the lease that waits for the room, or
+// for nobody (null) because nothing was heard of it for the idle limit.
+export type Asked = { readonly at: number; readonly for: string | null }
 
 export type EventKind =
   | "queued"

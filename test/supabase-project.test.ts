@@ -2,8 +2,6 @@ import { describe, test } from "node:test"
 import assert from "node:assert/strict"
 
 import {
-  activityOf,
-  activityProbeOf,
   causeOf,
   configProblemOf,
   connectOf,
@@ -69,35 +67,6 @@ describe("what supabase status says", () => {
       "supabase status did not name the API, its keys and the database URL (it named DB_URL)",
     )
     assert.equal(connectOf({}, "db"), "supabase status did not name the database URL (it named nothing)")
-  })
-})
-
-describe("the activity probe", () => {
-  test("reads the counters from template1 inside the container, for the database the URL names", () => {
-    assert.deepEqual(
-      activityProbeOf({
-        needs: "db",
-        dbUrl: "postgresql://postgres:postgres@127.0.0.1:55122/postgres",
-      }),
-      {
-        sql: "select xact_commit + xact_rollback, numbackends from pg_stat_database where datname = 'postgres'",
-      },
-    )
-    assert.equal(
-      activityProbeOf({
-        needs: "db",
-        dbUrl: "postgresql://p:p@127.0.0.1:1/x;drop",
-      }),
-      'the database name "x;drop" is not one whose counters are read',
-    )
-  })
-
-  test("parses psql's line of counters, and says what it got otherwise", () => {
-    assert.deepEqual(activityOf("1234|2\n"), {
-      transactions: 1234,
-      connections: 2,
-    })
-    assert.equal(activityOf(""), 'pg_stat_database answered "", not its counters')
   })
 })
 

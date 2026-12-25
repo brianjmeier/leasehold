@@ -7,11 +7,6 @@ const { parse } = createRequire(import.meta.url)("../vendor/smol-toml.cjs") as {
 }
 const thrownWords = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
-export type Activity = {
-  readonly transactions: number
-  readonly connections: number
-}
-
 export const PROJECT_LABEL = "com.supabase.cli.project"
 
 export const BLOCKS = 100
@@ -53,8 +48,6 @@ const SERVER_TROUBLE: readonly RegExp[] = [/\bPANIC:/, /\bFATAL:/, /\bERROR:/]
 const CLIENT_LINE = /\s[^\s@[\]]+@[^\s@[\]]+\s+[A-Z]+:/
 
 const ERROR_LINE = /^(error|fatal)\b/i
-
-const DATABASE_NAME = /^[A-Za-z0-9_]+$/
 
 const SAID_AT_MOST = 800
 
@@ -218,26 +211,22 @@ export const connectOf = (status: unknown, needs: Needs): Connect | string => {
   return { needs, dbUrl, apiUrl, anonKey, serviceRoleKey }
 }
 
-export const activityOf = (stdout: string): Activity | string => {
-  const [transactions, connections] = stdout.trim().split("|").map(Number)
-  if (
-    transactions === undefined ||
-    connections === undefined ||
-    !Number.isSafeInteger(transactions) ||
-    !Number.isSafeInteger(connections)
-  )
-    return `pg_stat_database answered "${stdout.trim()}", not its counters`
-  return { transactions, connections }
-}
+export const OWN_NAME = "leasehold"
 
-export const activityProbeOf = (connect: Connect): { readonly sql: string } | string => {
-  const url = new URL(connect.dbUrl)
-  const database = url.pathname.slice(1)
-  if (!DATABASE_NAME.test(database)) return `the database name "${database}" is not one whose counters are read`
-  return {
-    sql: `select xact_commit + xact_rollback, numbackends from pg_stat_database where datname = '${database}'`,
-  }
-}
+// For how many milliseconds the client that is at work has said nothing: 0 while a statement runs,
+// longer in a transaction that waits, and no number when no client is at work. The stack's own
+// services log in under roles of their own. Scheduled jobs and Leasehold's login check name themselves.
+export const WORK_QUESTION = `
+select min(case when state like 'idle in transaction%'
+    then extract(epoch from clock_timestamp() - state_change) * 1000 else 0 end)
+  from pg_stat_activity
+  where backend_type = 'client backend' and application_name not in ('pg_cron', '${OWN_NAME}')
+    and (state in ('active', 'fastpath function call') or state like 'idle in transaction%')
+    and usename !~ '^(supabase_.*|pg_.*|authenticator|dashboard_user|pgbouncer)$';
+`
+
+export const silentFor = (answer: string): number | null =>
+  /^-?\d+(\.\d+)?$/.test(answer.trim()) ? Math.max(0, Number(answer)) : null
 
 export const apiKeys = (seed: string) => {
   const key = (name: string) => createHash("sha256").update(name).update(seed).digest("hex")

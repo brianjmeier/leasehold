@@ -14,6 +14,7 @@ export const readState = (path: string): State => {
     return {
       limits: raw.limits ?? {},
       beatAt: raw.beatAt,
+      unseen: raw.unseen,
       leases: raw.leases ?? {},
       instances: raw.instances ?? {},
       seq: raw.seq ?? 0,
@@ -56,14 +57,12 @@ export async function openPools(config: Config, runner: Runner = systemRunner())
     engine.recover(marked)
     let running: Promise<void> | undefined
     const timer = setInterval(() => {
-      running ??= engine
-        .tick()
-        .catch((error: unknown) => {
-          process.stderr.write("tick: " + String(error) + "\n")
-        })
-        .finally(() => {
-          running = undefined
-        })
+      const beat = engine.tick().catch((error: unknown) => {
+        process.stderr.write("tick: " + String(error) + "\n")
+      })
+      running ??= beat.finally(() => {
+        running = undefined
+      })
     }, config.tickMs)
     timer.unref()
 
