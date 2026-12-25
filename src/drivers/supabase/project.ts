@@ -213,16 +213,30 @@ export const connectOf = (status: unknown, needs: Needs): Connect | string => {
 
 export const OWN_NAME = "leasehold"
 
-// For how many milliseconds the client that is at work has said nothing: 0 while a statement runs,
-// longer in a transaction that waits, and no number when no client is at work. The stack's own
-// services log in under roles of their own. Scheduled jobs and Leasehold's login check name themselves.
-export const WORK_QUESTION = `
-select min(case when state like 'idle in transaction%'
-    then extract(epoch from clock_timestamp() - state_change) * 1000 else 0 end)
+// Checks a login on the container network, given the password on stdin and the role as an argument.
+export const LOGIN_CHECK =
+  `IFS= read -r PGPASSWORD && export PGPASSWORD PGREQUIREAUTH=scram-sha-256 PGAPPNAME=${OWN_NAME} && ` +
+  'exec psql -X -w -h "$(hostname)" -U "$1" -d postgres -Atqc "select session_user"'
+
+// PostgREST runs a request for whoever sent it, and a scheduled job can send one too. pg_net gives
+// up on a job's after five seconds, and Supabase ends any after eight unless the project says
+// otherwise. So one that runs longer than this is a client's.
+export const API_WORK_MS = 6_000
+
+// For how many milliseconds the client that is at work has said nothing: 0 while a statement does
+// something, longer where it waits for a lock, for its client or in an open transaction, and no
+// number when no client is at work. The stack's own services log in under roles of their own.
+// Scheduled jobs and Leasehold's login check name themselves.
+export const workQuestion = (apiWorkMs = API_WORK_MS): string => `
+select min(case when state in ('active', 'fastpath function call') and wait_event_type is distinct from 'Lock'
+    and wait_event_type is distinct from 'Client'
+    then 0 else extract(epoch from clock_timestamp() - state_change) * 1000 end)
   from pg_stat_activity
   where backend_type = 'client backend' and application_name not in ('pg_cron', '${OWN_NAME}')
     and (state in ('active', 'fastpath function call') or state like 'idle in transaction%')
-    and usename !~ '^(supabase_.*|pg_.*|authenticator|dashboard_user|pgbouncer)$';
+    and usename !~ '^(supabase_.*|pg_.*|dashboard_user|pgbouncer)$'
+    and (usename <> 'authenticator'
+      or state = 'active' and clock_timestamp() - query_start > interval '${apiWorkMs} milliseconds');
 `
 
 export const silentFor = (answer: string): number | null =>
