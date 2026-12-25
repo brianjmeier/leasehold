@@ -228,7 +228,7 @@ The daemon can send lease changes as MCP log notifications. Optional
       "idleMs": 1800000,
       "idlePolicy": "release",     // or "stop": take it down, keep the lease and its workdir
       "lingerMs": 0,               // shared: stay up this long after the last holder leaves
-      "maxMemoryMb": null,         // RSS of the whole process group
+      "maxMemoryMb": null,         // what the whole process group takes, see "Memory caps"
       "basePort": 0,               // 0: any free port; otherwise basePort + slot * portStride
       "portStride": 1,
       "slots": 32,
@@ -259,6 +259,21 @@ Templates accept the following placeholders.
 - In `readyMessage`: also each output.
 - In `start`: `{chrome}` (the machine's Chrome or Chromium; `LEASEHOLD_CHROME` overrides it).
   Any other `{name}` is filled from `LEASEHOLD_<NAME>`.
+
+### Memory caps
+
+An instance over `maxMemoryMb` is stopped. The cap applies to what its processes
+really take from the machine, so the memory a browser's processes share counts
+once. `leasehold strays` lists the same measure for each process.
+
+- **Linux** uses the proportional size (`Pss` and `SwapPss` in `smaps_rollup`). A
+  process that may not be inspected counts with the memory it wrote itself, less
+  what its parent wrote, both in memory and swapped out. That can be too low and
+  never counts shared memory.
+- **macOS** uses the physical footprint, the figure Activity Monitor shows, read
+  at most every 30 seconds.
+
+If nothing can be read, the instance is not stopped for its memory.
 
 ## Scope and cleanup
 
