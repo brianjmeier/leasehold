@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
 import { readState, writeState } from "../src/standalone/runtime.ts"
@@ -21,7 +22,7 @@ async function leased(t: TestContext, supabase: Record<string, unknown> = {}) {
   }
   const lease = home.engine.lease(id)
   const asks = () => home.engine.state.events.filter((one) => one.kind === "asked" && one.lease === id).length
-  return { ...one, ...home, id, lease, beats, asks }
+  return { ...one, ...home, id, lease, beats, asks, askAs: home.lease, again: () => home.lease("a") }
 }
 
 test("the reported case, nobody waiting: freed after the limit and ten minutes", async (t) => {
@@ -109,6 +110,52 @@ test("Leasehold's own looks never count as use", async (t) => {
   }
   assert.equal(lease.state, "stopped")
   assert.equal(engine.lease(waiting).state, "ready")
+})
+
+for (const [change, file, text] of [
+  ["was given a migration", "supabase/migrations/2_more.sql", "select 1;\n"],
+  ["cannot be read any more", "supabase/migrations/1_again.sql", "select 1;\n"],
+] as const)
+  test(`a database Leasehold stopped comes back as it was when its project ${change}`, async (t) => {
+    const { engine, lease, beats, reaches, projects, ...one } = await leased(t)
+    const before = engine.view(lease).outputs!.DATABASE_URL!
+    const volumes = projects()
+    writeFileSync(join(lease.launch!.workspace, file), text)
+    await beats(2, HOUR)
+    await beats(1, ANSWER)
+    assert.equal(lease.state, "stopped")
+    engine.using(lease.id)
+    await engine.drain()
+    assert.equal(lease.state, "ready", String(lease.reason))
+    // Asking says what became of the project, and what a fresh database costs.
+    const again = await one.again()
+    assert.equal(again.id, lease.id)
+    assert.equal(again.projectChanged, true)
+    assert.match(again.message, /project changed since.*release.*deletes this database and its data/s)
+    assert.ok(reaches(before))
+    // Their own plain choice makes a fresh one.
+    if (change === "cannot be read any more") return
+    engine.release(lease.id)
+    await engine.drain()
+    const fresh = await one.again()
+    await engine.drain()
+    assert.notEqual(fresh.id, lease.id)
+    assert.equal(engine.view(engine.lease(fresh.id)).projectChanged, undefined)
+    assert.ok(!projects().includes(volumes[0]!))
+  })
+
+test("a database that never was built is built from the project as it is", async (t) => {
+  const { engine, launch, lease: first, ...one } = await leased(t)
+  engine.limit("supabase", 1)
+  const { launch: b } = await launch("b")
+  const waiting = await one.askAs("b")
+  assert.equal(waiting.state, "queued")
+  writeFileSync(join(b.workspace, "supabase/migrations/2_more.sql"), "select 1;\n")
+  const again = await one.askAs("b")
+  assert.equal(again.projectChanged, undefined)
+  engine.release(first.id)
+  await engine.drain()
+  assert.equal(engine.lease(again.id).state, "ready", String(engine.lease(again.id).reason))
 })
 
 test("a client in the middle of a statement answers for its holder, for as long as it runs", async (t) => {

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { resolve } from "node:path"
 import type { Launch, Asked, Holder, LeaseEvent, LeaseState, LeaseView } from "../../contracts/leases.ts"
 import type { Ports } from "../../system/ports.ts"
-import type { Variant } from "../config.ts"
+import type { Pool, Variant } from "../config.ts"
 
 export type Lease = {
   readonly launch?: Launch
@@ -20,6 +20,8 @@ export type Lease = {
   endedAt: number | null
   asked: Asked | null
   sparedUntil: number
+  // Its holder asked again after the project had changed.
+  projectChanged?: true
 }
 
 export type InstanceState = "starting" | "ready" | "stopping" | "stopped" | "failed"
@@ -103,6 +105,11 @@ export class LeaseError extends Error {}
 
 const ACTIVE: readonly LeaseState[] = ["queued", "starting", "ready", "stopped"]
 export const RUNNING: readonly InstanceState[] = ["starting", "ready", "stopping"]
+
+const DAY = 24 * 3_600_000
+
+// How long a lease that was stopped keeps its data for a holder who does not come back.
+export const stoppedKeptMs = (pool: Pool): number => Math.max(DAY, pool.idleMs * 2)
 
 export const isActive = (lease: Lease): boolean => ACTIVE.includes(lease.state)
 export const isLive = (lease: Lease): boolean =>

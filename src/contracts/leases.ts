@@ -39,6 +39,8 @@ export type Launch = {
   readonly memoryMb?: number
   readonly idleMs?: number
   readonly digest?: string
+  // Why the project cannot be read as it is now, in place of its digest.
+  readonly problem?: string
 }
 export type LeaseAsk = {
   readonly launch?: Launch
@@ -50,6 +52,8 @@ export type LeaseAsk = {
 }
 
 export type LeaseView = {
+  // The database was made from the project as it was before, and does not have what changed since.
+  readonly projectChanged?: true
   readonly checkout?: {
     readonly envFile: string | null
     readonly otherEnvFiles?: readonly string[]

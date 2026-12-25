@@ -16,8 +16,8 @@ import {
   workQuestion,
 } from "./project.ts"
 import { isRecord, loginAs, NEEDS, type Connect, type Needs } from "./connect.ts"
-import { configure, inspect, inside } from "./files.ts"
-import { envFilesOf, linesFor, NO_RECIPE, readRecipe, rolesOf, type EnvLine } from "./checkout.ts"
+import { builtConfig, configure, inspect, inside } from "./files.ts"
+import { envFilesOf, linesFor, NO_RECIPE, readRecipe, recipeOf, rolesOf, type EnvLine } from "./checkout.ts"
 import { describePort, takeBlock, type Place } from "./blocks.ts"
 import { existsProject, containers, docker, run, lines, label, removeProject, PortBusy } from "./commands.ts"
 
@@ -166,12 +166,19 @@ async function closeStack(stack: Stack, project: string) {
 const STARTS_AT_MOST = 3
 
 // Runs the build on a free block. A port that is taken while it runs moves it to the next one.
-async function build(stack: Stack, config: string, record: Saved, keep: boolean, place: Place) {
+// It keeps the volume of a stack that comes back, whose config has the lease's API keys already.
+async function build(
+  stack: Stack,
+  config: string,
+  record: Saved,
+  { keep, keys }: { readonly keep: boolean; readonly keys: boolean },
+  place: Place,
+) {
   const exclusions = excludedFor(needs(stack.variant))
   for (let starts = 1; ; starts++) {
     const letGo = await takeBlock(stack, config, place)
     try {
-      const apiSeed = stack.variant === "db" ? null : record.apiSeed
+      const apiSeed = keys && stack.variant !== "db" ? record.apiSeed : null
       await configure(workspaceOf(stack), config, record.project, stack.slot, apiSeed)
       await cli(stack, ["start", "-x", exclusions.join(",")])
       return
@@ -205,12 +212,17 @@ export async function startStack(stack: Stack, place: Place, wanted: () => boole
     seeded: false,
     digest: stack.launch.digest!,
   }
-  const { config, recipe, digest } = await inspect(stack.launch, needs(stack.variant), workdir)
-  if (record.digest !== digest) throw new Error("Workspace changed while waiting. Request the database again.")
+  // A lease that comes back is the database it was, whatever has become of its project since.
+  const built = prior ? await builtConfig(workdir) : null
+  const inspected = built === null ? await inspect(stack.launch, needs(stack.variant), workdir) : null
+  if (inspected && record.digest !== inspected.digest)
+    throw new Error("Workspace changed while waiting. Request the database again.")
+  const config = inspected?.config ?? built!
+  const recipe = inspected?.recipe ?? recipeOf(stack.launch.checkout, needs(stack.variant))
   await save(stack, record)
   // Containers left from an earlier start hold the ports of the block they were built for.
   if (prior) await closeStack(stack, project)
-  await build(stack, config, record, prior !== null, place)
+  await build(stack, config, record, { keep: prior !== null, keys: built === null }, place)
   const ids = await containers(project)
   if (ids.length) await docker("update", "--restart=no", ...ids)
   const details = await checked(stack, record)
@@ -226,7 +238,7 @@ export async function startStack(stack: Stack, place: Place, wanted: () => boole
       SUPABASE_SERVICE_ROLE_KEY: details.serviceRoleKey,
     })
   if (!wanted()) throw new Error("The lease ended during Supabase startup")
-  if ((await inspect(stack.launch, needs(stack.variant))).digest !== record.digest)
+  if (built === null && (await inspect(stack.launch, needs(stack.variant))).digest !== record.digest)
     throw new Error("Workspace changed during Supabase startup. Request another lease.")
   const roles = rolesOf(recipe)
   const seeds = recipe.seed.length > 0 && !record.seeded

@@ -68,7 +68,7 @@ export async function leaseTools(client: LeaseService, options: McpOptions) {
   const tools: Tool[] = [
     {
       name: name("lease"),
-      description: `Lease a resource from this machine's shared pools instead of starting it yourself. Pools:\n${poolLines}\nIt answers once the resource is ready (or after waitMs with the lease as it stands: then call ${name("lease_wait")}). Asking again for the same pool and variant returns the lease you already hold. You are asked for a lease you do not seem to need, and it is taken back without an answer; release yours when done.`,
+      description: `Lease a resource from this machine's shared pools instead of starting it yourself. Pools:\n${poolLines}\nIt answers once the resource is ready (or after waitMs with the lease as it stands: then call ${name("lease_wait")}). Asking again for the same pool and variant returns the lease you already hold, a database with its data as it was, also when your project changed since: it then says so. You are asked for a lease you do not seem to need, and it is taken back without an answer; release yours when done.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -186,7 +186,7 @@ export async function leaseTools(client: LeaseService, options: McpOptions) {
     },
     {
       name: name("release"),
-      description: "Give a lease back as soon as you are done with it (or every lease you hold, with all: true).",
+      description: "Give a lease back as soon as you are done with it (or every lease you hold, with all: true). This deletes a database and its data.",
       inputSchema: {
         type: "object",
         properties: { lease: { type: "string" }, all: { type: "boolean" } },

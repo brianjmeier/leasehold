@@ -81,8 +81,17 @@ export async function inspect(launch: Launch, needs: Needs, destination?: string
   return { digest: hash.digest("hex"), recipe, config }
 }
 
+const configIn = (directory: string) => join(directory, "supabase", "config.toml")
+
+// The config a stack was last started with, or null when it never was.
+export const builtConfig = (directory: string): Promise<string | null> =>
+  readFile(configIn(directory), "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+    return null
+  })
+
 export async function configure(directory: string, config: string, id: string, slot: number, apiSeed: string | null) {
-  const path = join(directory, "supabase", "config.toml")
+  const path = configIn(directory)
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   const moved = movedConfig(config, id, slot)
   await writeFile(path, apiSeed ? privateApi(moved, apiSeed) : moved, { mode: 0o600 })

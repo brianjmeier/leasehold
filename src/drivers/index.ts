@@ -25,8 +25,12 @@ export async function prepare(ask: LeaseAsk, pool: Options): Promise<LeaseAsk> {
   }
   if (pool.driver === "supabase") {
     const workspace = await realpath(launch.workspace)
-    const { digest } = await inspect({ ...launch, workspace }, needs(ask.variant ?? pool.defaultVariant))
-    return { ...ask, launch: { ...launch, workspace, digest } }
+    // One who holds a database already gets it back, also while the project cannot be read.
+    const read = await inspect({ ...launch, workspace }, needs(ask.variant ?? pool.defaultVariant)).then(
+      ({ digest }) => ({ digest }),
+      (error: Error) => ({ problem: error.message }),
+    )
+    return { ...ask, launch: { ...launch, workspace, ...read } }
   }
   if (pool.driver === "server" && !launch.command?.trim())
     throw new Error("Configure the development server command first")

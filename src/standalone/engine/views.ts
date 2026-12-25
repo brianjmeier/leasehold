@@ -1,7 +1,7 @@
 import type { LeaseView, PoolView } from "../../contracts/leases.ts"
 import { ANSWER_WITHIN_MS } from "../../core/policy.ts"
 import { fill, type Config } from "../config.ts"
-import { isActive, varsOf, RUNNING, type Instance, type Lease, type State } from "./model.ts"
+import { isActive, stoppedKeptMs, varsOf, RUNNING, type Instance, type Lease, type State } from "./model.ts"
 
 export const duration = (ms: number): string => {
   if (ms >= 3_600_000) return `${Math.round(ms / 360_000) / 10} h`
@@ -37,6 +37,7 @@ export class Views {
     const outputs = lease.state === "ready" && instance !== null ? instance.outputs : null
     return {
       id: lease.id,
+      ...(lease.projectChanged ? { projectChanged: true } : {}),
       ...(lease.launch?.label ? { label: lease.launch.label } : {}),
       ...(outputs && instance?.driver === "chrome" ? { profileDir: instance.workdir + "/profile" } : {}),
       ...(outputs && instance?.checkout ? { checkout: instance.checkout } : {}),
@@ -64,6 +65,9 @@ export class Views {
   ): string {
     const what = `${lease.variant} ${lease.pool}`
     const pool = this.config.pools[lease.pool]
+    const changed = !lease.projectChanged
+      ? ""
+      : `\nYour project changed since this database was made. It is as it was, without the newer migrations, seeds and settings. Apply them to it yourself, or release lease ${lease.id} and ask again for a fresh one: releasing it deletes this database and its data.`
     if (lease.state === "queued" && instance?.state === "stopping") {
       const why = instance.cleanupWhy === undefined ? "" : ` That keeps failing (${instance.cleanupWhy}), and is tried again.`
       return `Lease ${lease.id}: your ${what} waits for its earlier containers to close.${why} You will be told when it is ready; do not start one yourself.`
@@ -73,13 +77,13 @@ export class Views {
       return `Lease ${lease.id}: your ${what} waits for room (${this.running(lease.pool)} of ${most} running, you are number ${position} in line). You will be told when it is ready; do not start one yourself.`
     }
     if (lease.state === "starting")
-      return `Lease ${lease.id}: your ${what} is starting. You will be told when it is ready; wait for it rather than starting one yourself.`
+      return `Lease ${lease.id}: your ${what} is starting. You will be told when it is ready; wait for it rather than starting one yourself.${changed}`
     if (lease.state === "failed")
       return `Lease ${lease.id}: your ${what} failed: ${lease.reason ?? "no reason given"}. Ask again for a new one; do not start one yourself.`
     if (lease.state === "released")
       return `Lease ${lease.id}: your ${what} was released${lease.reason === null ? "" : ` (${lease.reason})`}. Ask again if you still need one.`
     if (lease.state === "stopped")
-      return `Lease ${lease.id}: your ${what} was stopped${lease.reason === null ? "" : ` (${lease.reason})`}; its data is kept. Say you are using it (or ask again) to bring it back, and release it when you no longer need it.`
+      return `Lease ${lease.id}: your ${what} was stopped${lease.reason === null ? "" : ` (${lease.reason})`}; its data is kept${pool === undefined ? "" : ` for ${duration(stoppedKeptMs(pool))}`}. Say you are using it (or ask again) to bring it back, and release it when you no longer need it, which deletes its data.${changed}`
     if (instance === null || pool === undefined) return `Lease ${lease.id} is ready.`
     const variant = pool.variants[lease.variant]
     const vars = { ...varsOf(instance, lease), ...instance.outputs }
@@ -102,7 +106,7 @@ export class Views {
       lease.asked === null
         ? ""
         : `\n${lease.asked.for === null ? `Nothing was heard of it for ${limit}` : `Someone is waiting for a ${lease.pool}`}: if you still need this one, say you are using it; otherwise release it now. Without an answer it is ${pool.idlePolicy === "stop" ? "stopped (data kept)" : "released"} within ${duration(pool.contention?.answerWithinMs ?? ANSWER_WITHIN_MS)}.`
-    return `${head}${env}${idle}${asked}`
+    return `${head}${changed}${env}${idle}${asked}`
   }
 
   list(
