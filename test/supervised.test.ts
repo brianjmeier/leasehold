@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { Client } from "@modelcontextprotocol/client"
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
+import type { State } from "../src/standalone/engine/index.ts"
 
 const until = async (check: () => boolean, what: string) => {
   for (let i = 0; i < 200; i++) {
@@ -58,11 +59,11 @@ test("supervised and standalone share tools, ownership, queue and live-process r
     return c
   }
   let c = await open()
-  const call = async (owner: string, name: string, args: Record<string, unknown> = {}) => {
+  const call = async (owner: string, name: string, args: Record<string, unknown> = {}, host: object = {}) => {
     const result = await c.callTool({
       name,
       arguments: args,
-      _meta: { "leasehold.dev/host": { owner, pool: "test", launch: { workspace: home } } },
+      _meta: { "leasehold.dev/host": { owner, pool: "test", launch: { workspace: home }, ...host } },
     })
     assert.ok(!result.isError, JSON.stringify(result.content))
     return (result.structuredContent as { result: unknown }).result as import("../src/contracts/leases.ts").LeaseView
@@ -101,6 +102,20 @@ test("supervised and standalone share tools, ownership, queue and live-process r
     assert.deepEqual(again.outputs, a.outputs)
     await call("a", "release", { lease: a.id })
     assert.equal((await call("b", "lease_wait", { lease: b.id, waitMs: 8000 })).state, "ready")
+    await call("b", "release", { all: true })
+    await until(() => {
+      const { instances } = JSON.parse(readFileSync(join(home, "state.json"), "utf8")) as State
+      return Object.values(instances).every((one) => one.state === "stopped")
+    }, "what b held has stopped")
+    const held = await call("a", "lease", { pool: "test" }, { full: { loadPerCore: 0, memoryFreeMb: 0 } })
+    assert.match(held.message, /too little of its processor free/)
+    // A word that makes no sense changes nothing.
+    await call("a", "lease_wait", { lease: held.id, waitMs: 100 }, { full: { loadPerCore: "0" } })
+    await c.close()
+    c = await open()
+    assert.equal((await call("a", "lease", { pool: "test" })).state, "queued")
+    const free = await call("a", "lease_wait", { lease: held.id, waitMs: 9000 }, { full: null })
+    assert.equal(free.state, "ready")
     assert.equal(existsSync(join(home, "daemon.log")), false)
     assert.equal(existsSync(join(home, "leasehold.sock")), false)
   } finally {

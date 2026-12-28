@@ -36,7 +36,9 @@ export type Launch = {
   readonly command?: string
   readonly readyPath?: string
   readonly label?: string
+  // The most one of these may take. A browser or server that takes more memory is stopped. Docker keeps a database to both.
   readonly memoryMb?: number
+  readonly cores?: number
   readonly idleMs?: number
   readonly digest?: string
   // Why the project cannot be read as it is now, in place of its digest.
@@ -58,6 +60,8 @@ export const projectChangedWords = (lease: string): string =>
   "deletes this database and its data."
 
 export type LeaseView = {
+  // What the machine has too little of, where that alone holds it back and not its own pool.
+  readonly lacks?: "processor" | "memory"
   // The database was made from the project as it was before, and does not have what changed since.
   readonly projectChanged?: true
   // How long a stopped lease has been stopped, and what its data takes on disk where that is known.

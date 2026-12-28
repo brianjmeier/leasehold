@@ -1,7 +1,7 @@
 import { projectChangedWords, type LeaseView, type PoolView } from "../../contracts/leases.ts"
-import { ANSWER_WITHIN_MS } from "../../core/policy.ts"
+import { ANSWER_WITHIN_MS, type Lacks } from "../../core/policy.ts"
 import { fill, type Config } from "../config.ts"
-import { isActive, keptBy, varsOf, RUNNING, type Instance, type Lease, type State } from "./model.ts"
+import { askedAt, isActive, keptBy, varsOf, RUNNING, type Instance, type Lease, type State } from "./model.ts"
 
 const DAY = 24 * 3_600_000
 
@@ -16,11 +16,18 @@ export class Views {
   private readonly config: Config
   private readonly state: State
   private readonly now: () => number
+  private readonly lacks: () => Lacks | null
 
-  constructor(config: Config, state: State, now: () => number) {
+  constructor(
+    config: Config,
+    state: State,
+    now: () => number,
+    lacks: () => Lacks | null,
+  ) {
     this.config = config
     this.state = state
     this.now = now
+    this.lacks = lacks
   }
 
   instanceOf(lease: Lease): Instance | null {
@@ -51,6 +58,8 @@ export class Views {
       lease.state === "ready" && !lease.keep && pool !== undefined
         ? Math.max(0, lease.usedAt + (lease.launch?.idleMs ?? pool.idleMs) - now)
         : null
+    const most = this.state.limits?.[lease.pool] ?? pool?.maxRunning ?? 0
+    const lacks = lease.state === "queued" && this.running(lease.pool) < most ? this.lacks() : null
     const outputs = lease.state === "ready" && instance !== null ? instance.outputs : null
     return {
       id: lease.id,
@@ -72,7 +81,8 @@ export class Views {
       position,
       idleLeftMs,
       asked: lease.asked,
-      message: this.messageOf(lease, instance, position, idleLeftMs),
+      message: this.messageOf(lease, instance, position, idleLeftMs, lacks),
+      ...(lacks === null ? {} : { lacks }),
     }
   }
 
@@ -81,6 +91,7 @@ export class Views {
     instance: Instance | null,
     position: number | null,
     idleLeftMs: number | null,
+    lacks: Lacks | null,
   ): string {
     const what = `${lease.variant} ${lease.pool}`
     const pool = this.config.pools[lease.pool]
@@ -91,7 +102,12 @@ export class Views {
     }
     if (lease.state === "queued") {
       const most = this.state.limits?.[lease.pool] ?? pool?.maxRunning ?? 0
-      return `Lease ${lease.id}: your ${what} waits for room (${this.running(lease.pool)} of ${most} running, you are number ${position} in line). You will be told when it is ready; do not start one yourself.${changed}`
+      const running = this.running(lease.pool)
+      const room =
+        lacks === null
+          ? `room (${running} of ${most} running, you are number ${position} in line)`
+          : `the machine, which has too little ${lacks === "memory" ? "memory" : "of its processor"} free (you are number ${position} in line)`
+      return `Lease ${lease.id}: your ${what} waits for ${room}. You will be told when it is ready; do not start one yourself.${changed}`
     }
     if (lease.state === "starting")
       return `Lease ${lease.id}: your ${what} is starting. You will be told when it is ready; wait for it rather than starting one yourself.${changed}`
@@ -162,6 +178,6 @@ export class Views {
   queue(pool: string): Lease[] {
     return Object.values(this.state.leases)
       .filter((one) => one.pool === pool && one.state === "queued")
-      .sort((a, b) => a.createdAt - b.createdAt) // stable: same-millisecond asks keep their order
+      .sort((a, b) => (this.state.full ? askedAt(a) - askedAt(b) : a.createdAt - b.createdAt)) // stable: same-millisecond asks keep their order
   }
 }

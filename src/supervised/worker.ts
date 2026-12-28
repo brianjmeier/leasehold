@@ -5,6 +5,7 @@ import { withCommands } from "./commands.ts"
 import { loadConfig } from "../standalone/config.ts"
 import { openPools, localService } from "../standalone/runtime.ts"
 import type { Launch } from "../contracts/leases.ts"
+import type { Full } from "../core/policy.ts"
 import { serveTools } from "../mcp/server.ts"
 import { leaseTools } from "../mcp/tools.ts"
 import { defaultMcpOptions } from "../mcp/options.ts"
@@ -12,6 +13,10 @@ import { defaultMcpOptions } from "../mcp/options.ts"
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
+
+const isFull = (value: unknown): value is Full =>
+  object(value) &&
+  [value.loadPerCore, value.memoryFreeMb].every((one) => typeof one === "number" && Number.isFinite(one) && one >= 0)
 
 // Only the parent has this pipe. An ordinary stdio client cannot set host
 // metadata. The parent selects the identity and supplies trusted settings.
@@ -44,6 +49,7 @@ export async function runWorker(home: string) {
     // The host says when a holder of its own has ended. A guest's leases end with the host's process.
     if (typeof host.owner === "string" && host.owner !== "board" && host.temporary !== true) engine.vouch(host.owner)
     if (pool && typeof host.limit === "number") engine.limit(pool, host.limit)
+    if (host.full === null || isFull(host.full)) engine.full(host.full)
     const launch =
       object(host.launch) && typeof host.launch.workspace === "string" ? (host.launch as Launch) : undefined
     const service = localService(engine, launch, pool)

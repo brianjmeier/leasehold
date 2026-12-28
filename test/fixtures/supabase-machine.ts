@@ -51,7 +51,7 @@ export function machine(t: TestContext) {
     slot: 0,
     launch: { workspace, checkout, digest: (await inspect({ workspace, checkout }, variant)).digest },
   })
-  const start = (stack: Awaited<ReturnType<typeof stackOf>>) =>
+  const start = (stack: Parameters<typeof startStack>[0]) =>
     startStack(stack, { ports: portsOf(), another: () => false })
   // Whether the server listening on the URL's port now lets its login in.
   const reaches = (url: string) => {
@@ -114,6 +114,8 @@ export function machine(t: TestContext) {
     // What Postgres answers from now on when it is asked who is at work: a client that said
     // something this long ago, nobody, or no answer at all.
     clientSilentFor: (ms: number | null | "fails") => writeFileSync(join(programs, "work"), String(ms ?? "")),
+    // What each container was kept to so far.
+    limits: () => linesOf("limits"),
     // How often it was asked.
     looks: () => linesOf("looks").length,
     // Reading what a database takes on disk goes wrong from now on.

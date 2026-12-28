@@ -481,3 +481,195 @@ test("recovery adopts only verified groups, even when a saved process ID is aliv
   assert.equal(leaving.pgid, null)
   assert.deepEqual(runner.kills, [])
 })
+
+describe("a full machine", () => {
+  const ROOMY = { load: 0, cores: 8, memoryFreeMb: 32_000 }
+  const BUSY = { ...ROOMY, load: 16 }
+  const two = (extra: Record<string, unknown> = {}) => {
+    const made = setup({ web: proc({ maxRunning: 4, ...extra }), tests: proc({ maxRunning: 4, basePort: 6000 }) })
+    made.engine.full({ loadPerCore: 2, memoryFreeMb: 4_000 })
+    const ask = (pool: string, who: string) => {
+      made.runner.clock += 1_000
+      return engine.ask({ pool, holder: holder(who) }).id
+    }
+    const { engine } = made
+    const states = async (...ids: string[]) => {
+      await settle()
+      return ids.map((id) => engine.lease(id).state)
+    }
+    return { ...made, ask, states }
+  }
+
+  test("starts nothing more of any kind, and goes on in the order asked, one until its load shows", async () => {
+    const { engine, runner, ask, states } = two()
+    runner.has = BUSY
+    const tests = ask("tests", "a")
+    const web = ask("web", "b")
+    assert.match(engine.view(engine.lease(web)).message, /too little of its processor free/)
+    assert.equal(engine.view(engine.lease(web)).lacks, "processor")
+    await pass(engine, runner, MIN)
+    assert.deepEqual(await states(tests, web), ["queued", "queued"])
+    runner.has = { ...BUSY, load: 15 }
+    await engine.tick()
+    assert.deepEqual(await states(tests, web), ["ready", "queued"])
+    await pass(engine, runner, MIN)
+    assert.deepEqual(await states(tests, web), ["ready", "ready"])
+  })
+
+  test("waits for memory too, and where the system does not say what is free only the processor counts", async () => {
+    const { engine, runner, ask, states } = two()
+    runner.has = { ...ROOMY, memoryFreeMb: 3_999 }
+    const web = ask("web", "a")
+    assert.match(engine.view(engine.lease(web)).message, /too little memory free/)
+    assert.equal(engine.view(engine.lease(web)).lacks, "memory")
+    assert.deepEqual(await states(web), ["queued"])
+    runner.has = { ...ROOMY, memoryFreeMb: null }
+    await engine.tick()
+    assert.deepEqual(await states(web), ["ready"])
+  })
+
+  test("that something else keeps full holds nobody for longer than five minutes", async () => {
+    const { engine, runner, ask, states } = two()
+    runner.has = BUSY
+    const web = ask("web", "a")
+    const tests = ask("tests", "b")
+    await pass(engine, runner, 4 * MIN)
+    assert.deepEqual(await states(web, tests), ["queued", "queued"])
+    await pass(engine, runner, 2 * MIN)
+    assert.deepEqual(await states(web, tests), ["ready", "queued"])
+    runner.clock += 10_000
+    await engine.tick()
+    assert.deepEqual(await states(web, tests), ["ready", "ready"])
+  })
+
+  test("is one line for all kinds, also for one that asks later or comes back", async () => {
+    const { engine, runner, ask, states } = two({ idlePolicy: "stop" })
+    const old = ask("web", "old")
+    await settle()
+    await pass(engine, runner, 21 * MIN)
+    runner.has = BUSY
+    const first = ask("tests", "a")
+    const second = ask("web", "b")
+    const third = ask("tests", "c")
+    engine.using(old)
+    runner.has = { ...BUSY, load: 13 }
+    const fourth = ask("web", "d")
+    assert.deepEqual(await states(first, second, third, old, fourth), ["ready", "ready", "queued", "queued", "queued"])
+  })
+
+  test("is still full after a restart of Leasehold", async () => {
+    const { engine, runner, config, ask } = two()
+    runner.has = BUSY
+    const ids = [ask("tests", "a"), ask("web", "b")]
+    const again = new Engine(config, JSON.parse(JSON.stringify(engine.state)), runner, () => undefined)
+    again.recover(new Map())
+    await settle()
+    assert.deepEqual(
+      ids.map((id) => again.lease(id).state),
+      ["queued", "queued"],
+    )
+  })
+
+  test("does not count the time a lease waited for its own kind", async () => {
+    const { engine, runner, ask, states } = two({ maxRunning: 1, idleMs: 60 * MIN })
+    const first = ask("web", "a")
+    const second = ask("web", "b")
+    await pass(engine, runner, 6 * MIN)
+    runner.has = BUSY
+    engine.release(first)
+    assert.deepEqual(await states(second), ["queued"])
+  })
+
+  test("with little memory left lets one start, not all", async () => {
+    const { engine, runner, ask, states } = two()
+    runner.has = { ...ROOMY, memoryFreeMb: 3_999 }
+    const ids = [ask("web", "a"), ask("web", "b"), ask("tests", "c")]
+    runner.has = { ...ROOMY, memoryFreeMb: 4_000 }
+    await engine.tick()
+    assert.deepEqual(await states(...ids), ["ready", "queued", "queued"])
+  })
+
+  test("holds nobody longer because its clock was set back", async () => {
+    const { engine, runner, ask, states } = two()
+    runner.has = BUSY
+    const web = ask("web", "a")
+    runner.clock -= 60 * MIN
+    await pass(engine, runner, 7 * MIN)
+    assert.deepEqual(await states(web), ["ready"])
+  })
+
+  test("with room again keeps to what each kind may run", async () => {
+    const { engine, runner, ask, states } = two({ maxRunning: 1 })
+    const first = ask("web", "a")
+    const second = ask("web", "b")
+    runner.has = BUSY
+    assert.match(engine.view(engine.lease(second)).message, /1 of 1 running/)
+    assert.equal("lacks" in engine.view(engine.lease(second)), false)
+    await pass(engine, runner, 6 * MIN)
+    assert.deepEqual(await states(first, second), ["ready", "queued"])
+  })
+
+  test("lets one that was stopped wait like a new one, and ends nothing that runs", async () => {
+    const { engine, runner, ask, states } = two({ idlePolicy: "stop" })
+    const kept = ask("tests", "b")
+    const web = ask("web", "a")
+    await settle()
+    await pass(engine, runner, 21 * MIN)
+    assert.deepEqual(await states(web), ["stopped"])
+    engine.using(kept)
+    runner.has = BUSY
+    engine.using(web)
+    assert.deepEqual(await states(web), ["queued"])
+    await pass(engine, runner, 6 * MIN)
+    assert.deepEqual(await states(web), ["ready"])
+  })
+
+  test("counts a wait from its own start, not from an earlier one", async () => {
+    const { engine, runner, ask, states } = two({ idlePolicy: "stop" })
+    runner.has = BUSY
+    const web = ask("web", "a")
+    engine.full(null)
+    await engine.tick()
+    assert.deepEqual(await states(web), ["ready"])
+    await pass(engine, runner, 21 * MIN)
+    engine.full({ loadPerCore: 2, memoryFreeMb: 4_000 })
+    const later = ask("web", "b")
+    runner.clock += 1_000
+    engine.using(web)
+    assert.deepEqual(await states(later, web), ["queued", "queued"])
+    assert.match(engine.view(engine.lease(web)).message, /you are number 2 in line/)
+  })
+
+  test("lets late ones start although the clock was set back after the last start", async () => {
+    const { engine, runner, ask, states } = two()
+    ask("tests", "a")
+    await settle()
+    runner.clock -= 60 * MIN
+    runner.has = BUSY
+    const web = ask("web", "b")
+    await pass(engine, runner, 7 * MIN)
+    assert.deepEqual(await states(web), ["ready"])
+  })
+
+  test("holds nobody back where the host sets no limit, or takes it away", async () => {
+    const { engine, runner, ask, states } = two()
+    runner.has = { load: 500, cores: 1, memoryFreeMb: 0 }
+    const web = ask("web", "a")
+    assert.deepEqual(await states(web), ["queued"])
+    engine.full(null)
+    await engine.tick()
+    assert.deepEqual(await states(web), ["ready"])
+  })
+})
+
+test("a lease that is asked for again takes what one may take now", async () => {
+  const { engine } = setup({ web: proc() })
+  const ask = (cores?: number) =>
+    engine.ask({ pool: "web", holder: holder("a"), launch: { workspace: "/w", cores } }).id
+  const id = ask()
+  await settle()
+  assert.equal(ask(1), id)
+  assert.equal(engine.lease(id).launch?.cores, 1)
+  ask()
+  assert.equal(engine.lease(id).launch?.cores, undefined)
+})

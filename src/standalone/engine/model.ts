@@ -2,10 +2,12 @@ import { createHash } from "node:crypto"
 import { resolve } from "node:path"
 import type { Launch, Asked, Holder, LeaseEvent, LeaseState, LeaseView } from "../../contracts/leases.ts"
 import type { Ports } from "../../system/ports.ts"
+import type { Room } from "../../system/room.ts"
+import type { Full } from "../../core/policy.ts"
 import type { Pool, Variant } from "../config.ts"
 
 export type Lease = {
-  readonly launch?: Launch
+  launch?: Launch
   readonly id: string
   readonly pool: string
   readonly variant: string
@@ -17,6 +19,10 @@ export type Lease = {
   keep: boolean
   readonly createdAt: number
   usedAt: number
+  // When it asked to come back after it was stopped.
+  waitsSince?: number
+  // Since when only the machine had no room for it.
+  heldSince?: number
   endedAt: number | null
   asked: Asked | null
   sparedUntil: number
@@ -28,6 +34,9 @@ export type Lease = {
   // The process of its holder, told from a later one with the same id.
   process?: string
 }
+
+// When it began to wait for the start it waits for now.
+export const askedAt = (lease: Lease): number => lease.waitsSince ?? lease.createdAt
 
 export type InstanceState = "starting" | "ready" | "stopping" | "stopped" | "failed"
 
@@ -60,6 +69,8 @@ export type Instance = {
 
 export type State = {
   limits?: Record<string, number>
+  // From when on nothing more starts here, whatever its pool. None where the host does not say.
+  full?: Full | null
   // When the timer last ticked. None in what versions before this field saved.
   beatAt?: number
   // When a host last named a holder of its own that it vouches for, by holder.
@@ -99,6 +110,8 @@ export interface Runner extends Ports {
   // What the instance really takes from the machine, or null when that cannot be read. Never a
   // number known to be too high: a cap stops the instance on it.
   memoryMb(instance: Instance): Promise<number | null>
+  // How much the machine has to do, and what memory it has left.
+  room(): Room
   // Instance ids carried by processes on this machine, with their process groups.
   marked(): Promise<ReadonlyMap<string, readonly number[]>>
   killGroups(pgids: readonly number[]): void

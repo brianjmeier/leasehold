@@ -15,6 +15,31 @@ export const availableSlots = (slots: number, occupied: Iterable<number>, tried:
   return Array.from({ length: slots }, (_, slot) => slot).filter((slot) => !taken.has(slot))
 }
 
+// When a machine is too full to start more, as its host sets it.
+export type Full = { readonly loadPerCore: number; readonly memoryFreeMb: number }
+
+// What it has too little of then.
+export type Lacks = "processor" | "memory"
+
+// The load a machine reports follows what runs there by about a minute, so what started since is added to it.
+export const LOAD_FOLLOWS_MS = MINUTE
+const EACH_START_ADDS = 2
+const EACH_START_TAKES_MB = 512
+
+// Something else can keep a machine full for hours. Whoever it alone held back for this long starts
+// all the same, one after the other.
+export const WAITS_FOR_ROOM_MS = 5 * MINUTE
+export const LATE_ONES_APART_MS = 10_000
+
+export const fullBecause = (
+  { load, cores, memoryFreeMb }: { load: number; cores: number; memoryFreeMb: number | null },
+  justStarted: number,
+  full: Full,
+): Lacks | null => {
+  if (memoryFreeMb !== null && memoryFreeMb - justStarted * EACH_START_TAKES_MB < full.memoryFreeMb) return "memory"
+  return load + justStarted * EACH_START_ADDS >= cores * full.loadPerCore ? "processor" : null
+}
+
 export const hasCapacity = (running: number, ahead: number, limit: number): boolean => running + ahead < limit
 
 export const leastRecentlyUsed = <T>(

@@ -171,3 +171,18 @@ test("a stack with an API comes back with the same keys", async (t) => {
   await stopStack(stack, true)
   assert.deepEqual((await start(stack)).outputs, outputs)
 })
+
+test("a database is kept to what one may take, each time it starts, and to nothing unless that is said", async (t) => {
+  const { checkoutOf, stackOf, start, limits } = machine(t)
+  const stack = await stackOf("l-00000001", checkoutOf("app"), undefined)
+  await start(stack)
+  assert.deepEqual(limits(), [])
+  await stopStack(stack, true)
+  await start({ ...stack, launch: { ...stack.launch, cores: 2, memoryMb: 1024 } })
+  await stopStack(stack, true)
+  // The machine has four.
+  await start({ ...stack, launch: { ...stack.launch, cores: 16 } })
+  const [both, cores] = limits()
+  assert.match(both!, /^--cpus 2 --memory 1024m --memory-swap 1024m supabase_db_lh-/)
+  assert.match(cores!, /^--cpus 4 supabase_db_lh-/)
+})

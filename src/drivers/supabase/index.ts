@@ -163,6 +163,17 @@ async function closeStack(stack: Stack, project: string) {
   if ((await containers(project)).length > 0) throw new Error("The previous stack has not finished closing")
 }
 
+// Keeps a container to what one of its kind may take, from the end of its build on.
+export async function limit({ cores, memoryMb }: Pick<Launch, "cores" | "memoryMb">, container: string) {
+  const words: string[] = []
+  // Docker refuses more processors than it has.
+  if (cores !== undefined)
+    words.push("--cpus", String(Math.min(cores, Number(await docker("info", "--format", "{{.NCPU}}")))))
+  // Without the second it would allow as much again on disk.
+  if (memoryMb !== undefined) words.push("--memory", memoryMb + "m", "--memory-swap", memoryMb + "m")
+  if (words.length) await docker("update", ...words, container)
+}
+
 const STARTS_AT_MOST = 3
 
 // Runs the build on a free block. A port that is taken while it runs moves it to the next one.
@@ -225,6 +236,7 @@ export async function startStack(stack: Stack, place: Place, wanted: () => boole
   await build(stack, config, record, { keep: prior !== null, keys: built === null }, place)
   const ids = await containers(project)
   if (ids.length) await docker("update", "--restart=no", ...ids)
+  await limit(stack.launch, "supabase_db_" + project)
   const details = await checked(stack, record)
   // Confirm the password on the container network,
   // where Supabase does not implicitly trust loopback connections.

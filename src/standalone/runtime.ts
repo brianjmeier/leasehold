@@ -13,6 +13,7 @@ export const readState = (path: string): State => {
     const raw = JSON.parse(readFileSync(path, "utf8")) as State
     return {
       limits: raw.limits ?? {},
+      full: raw.full,
       beatAt: raw.beatAt,
       unseen: raw.unseen,
       named: raw.named,
