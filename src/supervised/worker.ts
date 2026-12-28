@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { withCommands } from "./commands.ts"
 import { loadConfig } from "../standalone/config.ts"
 import { openPools, localService } from "../standalone/runtime.ts"
 import type { Launch } from "../contracts/leases.ts"
@@ -32,7 +33,7 @@ export async function runWorker(home: string) {
       db.close()
     }
   }
-  const config = { ...loadConfig(undefined, home), home }
+  const config = { ...withCommands(loadConfig(undefined, home)), home }
   const runtime = await openPools(config)
   const { engine } = runtime
   const defaults = { ...defaultMcpOptions({}), notify: false, waitMs: 0 }
