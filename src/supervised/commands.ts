@@ -2,7 +2,8 @@ import type { Config, Pool } from "../standalone/config.ts"
 
 // A place in line for a command that fills a machine. The command itself is the holder's: what runs here
 // only stands for it, so that a slot is granted, waited for, counted and given back as every lease is.
-const SECONDS_IN_YEARS = "2147483647"
+// It is this program's own, since a Mac shows the mark in the environment of no program that came with it.
+const WAITS = [process.execPath, "-e", "setInterval(() => {}, 1 << 30)"]
 
 export const COMMANDS: Pool = {
   name: "commands",
@@ -20,7 +21,7 @@ export const COMMANDS: Pool = {
   defaultVariant: "slot",
   variants: {
     slot: {
-      start: ["/bin/sleep", SECONDS_IN_YEARS],
+      start: WAITS,
       env: {},
       ready: null,
       readyTimeoutMs: 5_000,
