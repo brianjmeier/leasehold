@@ -101,6 +101,9 @@ if (args[0] === "create-role") {
   for (const server of Object.values(servers)) server.roles[args[1]] = args[2]
   save()
 }
+if (args[0] === "info") console.log("4")
+if (args[0] === "update" && !args.includes("--restart=no"))
+  appendFileSync(join(dirname(file), "limits"), args.slice(1).join(" ") + "\n")
 const size = said("size")[0]
 if (args[0] === "exec") {
   if (servers[args[2].slice("supabase_db_".length)].lost) fail("container is not running")

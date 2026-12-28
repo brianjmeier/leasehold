@@ -2,6 +2,7 @@ import { chromeSocket } from "../drivers/index.ts"
 import { pidAlive, processes } from "../system/process.ts"
 import { writeEnv, clearEnv } from "../system/env.ts"
 import { systemMemory } from "../system/memory.ts"
+import { systemRoom } from "../system/room.ts"
 import { systemPorts } from "../system/ports.ts"
 import { CHROME_PATHS, PLAYWRIGHT_BINARIES } from "../core/chrome.ts"
 // The machine side of the engine: processes, ports, files.
@@ -253,6 +254,8 @@ export const systemRunner = (opts: { readonly bootId?: string } = {}): Runner =>
       const out = await sh(fill(activity.command, vars), 10_000)
       return out.ok ? out.out.trim() : null
     },
+
+    room: systemRoom,
 
     memoryMb: async (instance) => {
       if (instance.pgid === null) return null

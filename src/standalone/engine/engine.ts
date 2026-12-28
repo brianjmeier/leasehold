@@ -5,13 +5,26 @@ import { orphanSweep } from "./sweep.ts"
 import { randomBytes } from "node:crypto"
 import { join } from "node:path"
 import type { EventKind, LeaseAsk, LeaseView, PoolView } from "../../contracts/leases.ts"
-import { ANSWER_WITHIN_MS, hasCapacity, idleAction, leastRecentlyUsed, MINUTE } from "../../core/policy.ts"
+import {
+  ANSWER_WITHIN_MS,
+  fullBecause,
+  hasCapacity,
+  idleAction,
+  leastRecentlyUsed,
+  LATE_ONES_APART_MS,
+  LOAD_FOLLOWS_MS,
+  MINUTE,
+  WAITS_FOR_ROOM_MS,
+  type Full,
+  type Lacks,
+} from "../../core/policy.ts"
 import { fill, type Config, type Pool, type Variant } from "../config.ts"
 import { Journal } from "./events.ts"
 import {
   instancePrefix,
   isActive,
   isLive,
+  askedAt,
   keptBy,
   HOST_FORGOT_MS,
   varsOf,
@@ -44,6 +57,9 @@ export class Engine {
     this.state.limits ??= {}
     this.state.limits[pool] = limit
   }
+  full(full: Full | null) {
+    this.state.full = full
+  }
   private lastSweep = 0
   private ticking = false
 
@@ -57,7 +73,7 @@ export class Engine {
     this.state = state
     this.runner = runner
     this.save = save
-    this.views = new Views(config, state, () => runner.now())
+    this.views = new Views(config, state, () => runner.now(), () => this.lacks())
     this.placement = placement(state, runner)
     this.journal = new Journal(state, () => runner.now())
     this.sweepOrphans = orphanSweep(config, state, runner)
@@ -208,6 +224,9 @@ export class Engine {
       if (ask.envFile != null && held.envFile !== ask.envFile)
         throw new LeaseError("release the current lease before choosing another env file")
       if (ask.keep !== undefined) held.keep = ask.keep
+      // What one may take is the machine's word of now. It counts from the next start on.
+      if (held.launch && ask.launch)
+        held.launch = { ...held.launch, cores: ask.launch.cores, memoryMb: ask.launch.memoryMb }
       return this.using(held.id)
     }
     const now = this.runner.now()
@@ -231,7 +250,7 @@ export class Engine {
       sparedUntil: 0,
     }
     this.state.leases[lease.id] = lease
-    this.admit(pool)
+    this.admitTo(pool)
     if (lease.state === "queued") this.emit(lease, "queued")
     this.changed()
     return this.view(lease)
@@ -256,9 +275,10 @@ export class Engine {
     }
     if (lease.state === "stopped") {
       lease.state = "queued"
+      lease.waitsSince = now
       lease.reason = null
       if (this.pool(lease.pool).driver !== "supabase") lease.instance = null
-      this.admit(this.pool(lease.pool))
+      this.admitTo(this.pool(lease.pool))
       if (lease.state === "queued") this.emit(lease, "queued")
     }
     this.changed()
@@ -341,31 +361,81 @@ export class Engine {
   // ---- starting ------------------------------------------------------------
 
   private admitAll(): void {
-    for (const pool of Object.values(this.config.pools)) this.admit(pool)
+    if (this.state.full) this.admitInOneLine()
+    else for (const pool of Object.values(this.config.pools)) this.admit(pool)
+  }
+
+  // The machine is one queue. Whoever asked first is first, whatever it asked for, and is passed
+  // only by one the machine held back too long, or while its own pool has no room for it.
+  private admitInOneLine(): void {
+    const now = this.runner.now()
+    const line = Object.values(this.state.leases)
+      .filter((one) => one.state === "queued" && this.config.pools[one.pool] !== undefined)
+      .sort((a, b) => askedAt(a) - askedAt(b))
+    let held = false
+    for (const lease of line) {
+      const pool = this.pool(lease.pool)
+      if (this.shares(pool, lease) || this.waitsForItself(lease)) continue
+      const slot = this.slotFor(pool, lease)
+      if (slot === null) {
+        delete lease.heldSince
+        continue
+      }
+      lease.heldSince ??= now
+      held ||= this.lacks() !== null
+      const isLate = now - lease.heldSince >= WAITS_FOR_ROOM_MS && this.startedWithin(LATE_ONES_APART_MS) === 0
+      if (held && !isLate) continue
+      this.launch(pool, lease, slot)
+    }
+  }
+
+  private admitTo(pool: Pool): void {
+    if (this.state.full) this.admitInOneLine()
+    else this.admit(pool)
+  }
+
+  private startedWithin(ms: number): number {
+    const now = this.runner.now()
+    return Object.values(this.state.instances).filter(
+      (one) => one.startedAt > now - ms && one.startedAt <= now && RUNNING.includes(one.state),
+    ).length
+  }
+
+  // What the machine has too little of to start more.
+  private lacks(): Lacks | null {
+    if (!this.state.full) return null
+    return fullBecause(this.runner.room(), this.startedWithin(LOAD_FOLLOWS_MS), this.state.full)
   }
 
   private admit(pool: Pool): void {
     for (const lease of this.views.queue(pool.name)) {
-      if (pool.mode === "shared") {
-        const live = Object.values(this.state.instances).find(
-          (one) =>
-            one.pool === pool.name &&
-            one.variant === lease.variant &&
-            (one.state === "starting" || one.state === "ready"),
-        )
-        if (live !== undefined) {
-          this.attach(lease, live)
-          continue
-        }
-      }
-      if (this.waitsForItself(lease)) continue
-      if (!hasCapacity(this.views.running(pool.name), 0, this.state.limits?.[pool.name] ?? pool.maxRunning)) return
-      const free = this.placement.freeSlots(pool)
-      const previous = this.instanceOf(lease)
-      const slot = previous && database(previous) && free.includes(previous.slot) ? previous.slot : free[0]
-      if (slot === undefined) return
+      if (this.shares(pool, lease) || this.waitsForItself(lease)) continue
+      const slot = this.slotFor(pool, lease)
+      if (slot === null) return
       this.launch(pool, lease, slot)
     }
+  }
+
+  // Gives a lease of a shared pool the instance that is there.
+  private shares(pool: Pool, lease: Lease): boolean {
+    if (pool.mode !== "shared") return false
+    const live = Object.values(this.state.instances).find(
+      (one) =>
+        one.pool === pool.name &&
+        one.variant === lease.variant &&
+        (one.state === "starting" || one.state === "ready"),
+    )
+    if (live === undefined) return false
+    this.attach(lease, live)
+    return true
+  }
+
+  // Where a lease can start, or null while its pool has no room.
+  private slotFor(pool: Pool, lease: Lease): number | null {
+    if (!hasCapacity(this.views.running(pool.name), 0, this.state.limits?.[pool.name] ?? pool.maxRunning)) return null
+    const free = this.placement.freeSlots(pool)
+    const previous = this.instanceOf(lease)
+    return (previous && database(previous) && free.includes(previous.slot) ? previous.slot : free[0]) ?? null
   }
 
   // A lease that comes back waits until what it had before is closed. No room helps it until then.
@@ -379,6 +449,7 @@ export class Engine {
   }
 
   private attach(lease: Lease, instance: Instance): void {
+    delete lease.heldSince
     lease.instance = instance.id
     instance.emptySince = null
     lease.state = instance.state === "ready" ? "ready" : "starting"
@@ -662,6 +733,7 @@ export class Engine {
     for (const lease of Object.values(this.state.leases)) {
       if (!isActive(lease)) continue
       lease.usedAt = later(lease.usedAt)
+      if (lease.heldSince !== undefined) lease.heldSince = later(lease.heldSince)
       if (lease.asked !== null) lease.asked = { ...lease.asked, at: later(lease.asked.at) }
       if (lease.stopped) lease.stopped.since = later(lease.stopped.since)
       const spareMs = this.config.pools[lease.pool]?.contention?.spareMs ?? 0

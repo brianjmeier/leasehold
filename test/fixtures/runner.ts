@@ -1,4 +1,5 @@
 // A machine the engine tests hold still: its clock, processes and ports move only when a test says so.
+import type { Room } from "../../src/system/room.ts"
 import type { Engine, Instance, Runner, Started } from "../../src/standalone/engine/index.ts"
 
 export type Fake = Runner & {
@@ -16,6 +17,7 @@ export type Fake = Runner & {
   pending: Map<string, (started: Started) => void>
   manual: boolean
   dirs: string[]
+  has: Room
 }
 
 export const fake = (): Fake => {
@@ -34,6 +36,8 @@ export const fake = (): Fake => {
     pending: new Map(),
     manual: false,
     dirs: [],
+    has: { load: 0, cores: 8, memoryFreeMb: 32_000 },
+    room: () => runner.has,
     now: () => runner.clock,
     bootId: () => "boot-1",
     holderAlive: (pid) => !runner.dead.has(pid),
