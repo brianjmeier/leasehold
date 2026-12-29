@@ -1,3 +1,4 @@
+import { withCommands } from "../src/supervised/commands.ts"
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -516,6 +517,20 @@ describe("a full machine", () => {
     assert.deepEqual(await states(tests, web), ["ready", "ready"])
   })
 
+  test("a start counts for less the more of it the load shows", async () => {
+    const { engine, runner, ask, states } = two()
+    runner.has = { ...BUSY, load: 15 }
+    const first = ask("tests", "a")
+    const second = ask("web", "b")
+    assert.deepEqual(await states(first, second), ["ready", "queued"])
+    runner.clock += 20_000
+    await engine.tick()
+    assert.deepEqual(await states(second), ["queued"])
+    runner.clock += 15_000
+    await engine.tick()
+    assert.deepEqual(await states(second), ["ready"])
+  })
+
   test("waits for memory too, and where the system does not say what is free only the processor counts", async () => {
     const { engine, runner, ask, states } = two()
     runner.has = { ...ROOMY, memoryFreeMb: 3_999 }
@@ -672,4 +687,43 @@ test("a lease that is asked for again takes what one may take now", async () => 
   assert.equal(engine.lease(id).launch?.cores, 1)
   ask()
   assert.equal(engine.lease(id).launch?.cores, undefined)
+})
+
+
+test("the host takes a turn without a new process, alongside its own command, and does not inherit stale turns", async () => {
+  const { config, runner } = setup({ web: proc() })
+  const all = withCommands(config, "first")
+  const engine = new Engine(all, emptyState(), runner, () => undefined)
+  engine.limit("agents", 1)
+  runner.manual = true
+  const first = engine.ask({ pool: "agents", holder: holder("a") })
+  assert.equal(first.state, "ready")
+  assert.equal(engine.ask({ pool: "commands", holder: holder("a") }).state, "starting")
+  const peer = engine.ask({ pool: "agents", holder: holder("b") })
+  assert.equal(peer.position, 1)
+  await engine.tick()
+  assert.equal(engine.lease(first.id).state, "ready")
+  engine.release(first.id)
+  assert.equal(engine.lease(peer.id).state, "ready")
+  engine.ask({ pool: "agents", holder: holder("c") })
+  const restart = new Engine(all, structuredClone(engine.state), runner, () => undefined)
+  restart.recover(new Map())
+  assert.equal(restart.lease(peer.id).state, "ready")
+  assert.equal(restart.list({ holder: "c" })[0]?.state, "queued")
+  const next = new Engine(withCommands(config, "second"), structuredClone(engine.state), runner, () => undefined)
+  next.recover(new Map())
+  assert.deepEqual(next.list({ pool: "agents" }), [])
+})
+
+test("an agent's place cannot hold up its own resource on a single core", async () => {
+  const { config, runner } = setup({ web: proc() })
+  runner.has = { cores: 1, load: 0, memoryFreeMb: 8192 }
+  const engine = new Engine(withCommands(config, "first"), emptyState(), runner, () => undefined)
+  engine.full({ loadPerCore: 1.5, memoryFreeMb: 1024 })
+  assert.equal(engine.ask({pool: "agents", holder: holder("a")}).state, "ready")
+  const waiting = engine.ask({pool: "agents", holder: holder("b")})
+  assert.equal(waiting.state, "queued")
+  assert.equal(engine.ask({pool: "web", holder: holder("a")}).state, "starting")
+  await engine.drain()
+  assert.equal(engine.lease(waiting.id).state, "queued")
 })

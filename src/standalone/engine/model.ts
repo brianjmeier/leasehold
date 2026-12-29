@@ -21,6 +21,7 @@ export type Lease = {
   usedAt: number
   // When it asked to come back after it was stopped.
   waitsSince?: number
+  readonly host?: string
   // Since when only the machine had no room for it.
   heldSince?: number
   endedAt: number | null
@@ -42,7 +43,7 @@ export type InstanceState = "starting" | "ready" | "stopping" | "stopped" | "fai
 
 export type Instance = {
   readonly leaseId?: string
-  readonly driver?: "chrome" | "supabase" | "server"
+  readonly driver?: "chrome" | "supabase" | "server" | "host"
   readonly launch?: Launch
   checkout?: LeaseView["checkout"]
   cleanupAt?: number

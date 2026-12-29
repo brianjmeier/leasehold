@@ -12,8 +12,8 @@ import {
   idleAction,
   leastRecentlyUsed,
   LATE_ONES_APART_MS,
-  LOAD_FOLLOWS_MS,
   MINUTE,
+  notYetSeen,
   WAITS_FOR_ROOM_MS,
   type Full,
   type Lacks,
@@ -58,7 +58,12 @@ export class Engine {
     this.state.limits[pool] = limit
   }
   full(full: Full | null) {
+    const cleared = this.state.full && full === null
     this.state.full = full
+    if (cleared) {
+      this.admitAll()
+      this.changed()
+    }
   }
   private lastSweep = 0
   private ticking = false
@@ -73,7 +78,7 @@ export class Engine {
     this.state = state
     this.runner = runner
     this.save = save
-    this.views = new Views(config, state, () => runner.now(), () => this.lacks())
+    this.views = new Views(config, state, () => runner.now(), (lease) => this.lacks(lease))
     this.placement = placement(state, runner)
     this.journal = new Journal(state, () => runner.now())
     this.sweepOrphans = orphanSweep(config, state, runner)
@@ -235,6 +240,7 @@ export class Engine {
     const lease: Lease = {
       id,
       launch: ask.launch,
+      ...(pool.host ? { host: pool.host } : {}),
       pool: pool.name,
       variant,
       holder: ask.holder,
@@ -347,6 +353,10 @@ export class Engine {
       else if (this.keepsDir(lease)) this.background(this.runner.removeDir(this.leaseDir(lease)))
     }
     this.emit(lease, kind)
+    if (this.config.pools[lease.pool]?.driver === "host") {
+      if (instance) delete this.state.instances[instance.id]
+      delete this.state.leases[lease.id]
+    }
   }
 
   private keepsDir(lease: Lease): boolean {
@@ -372,7 +382,8 @@ export class Engine {
     const line = Object.values(this.state.leases)
       .filter((one) => one.state === "queued" && this.config.pools[one.pool] !== undefined)
       .sort((a, b) => askedAt(a) - askedAt(b))
-    let held = false
+    const room = line.length ? this.runner.room() : null
+    if (!room) return
     for (const lease of line) {
       const pool = this.pool(lease.pool)
       if (this.shares(pool, lease) || this.waitsForItself(lease)) continue
@@ -382,7 +393,7 @@ export class Engine {
         continue
       }
       lease.heldSince ??= now
-      held ||= this.lacks() !== null
+      const held = this.lacks(lease, room) !== null
       const isLate = now - lease.heldSince >= WAITS_FOR_ROOM_MS && this.startedWithin(LATE_ONES_APART_MS) === 0
       if (held && !isLate) continue
       this.launch(pool, lease, slot)
@@ -402,9 +413,15 @@ export class Engine {
   }
 
   // What the machine has too little of to start more.
-  private lacks(): Lacks | null {
+  private lacks(lease: Lease, room?: ReturnType<Runner["room"]>): Lacks | null {
     if (!this.state.full) return null
-    return fullBecause(this.runner.room(), this.startedWithin(LOAD_FOLLOWS_MS), this.state.full)
+    const now = this.runner.now()
+    const unseen = Object.values(this.state.instances)
+      .filter((one) => RUNNING.includes(one.state))
+      // The same turn asking for work is not a second load on top of the work it asks for.
+      .filter((one) => one.driver !== "host" || this.state.leases[one.leaseId!]?.holder.id !== lease.holder.id)
+      .reduce((sum, one) => sum + notYetSeen(now - one.startedAt), 0)
+    return fullBecause(room ?? this.runner.room(), unseen, this.state.full)
   }
 
   private admit(pool: Pool): void {
@@ -508,7 +525,9 @@ export class Engine {
       activity: null,
     }
     this.state.instances[id] = instance
+    if (pool.driver === "host") instance.state = "ready"
     this.attach(lease, instance)
+    if (pool.driver === "host") return
     const start = async () => {
       if (comesBack) await this.compareProject(lease)
       this.started(pool, instance, await this.placement.start(pool, instance))
@@ -661,6 +680,11 @@ export class Engine {
   // Brings state left by a previous daemon in line with what still runs.
   recover(marked: ReadonlyMap<string, readonly number[]>): void {
     const boot = this.runner.bootId()
+    for (const lease of Object.values(this.state.leases)) {
+      const pool = this.config.pools[lease.pool]
+      if (pool?.driver === "host" && pool.host !== lease.host)
+        this.end(lease, "released", "the host reopens its turns", "released")
+    }
     for (const instance of Object.values(this.state.instances)) {
       // Process group IDs can be recycled even during one boot. Verify an inherited
       // marker before adopting a group or sending it any signal from saved state.
@@ -674,6 +698,7 @@ export class Engine {
         if (instance.state === "stopping") instance.cleanupAt = this.runner.now()
         continue
       }
+      if (instance.driver === "host") continue
       const groups = marked.get(instance.id) ?? []
       const owned = instance.boot === boot && instance.pgid !== null && groups.includes(instance.pgid)
       if (instance.state === "starting") {
@@ -824,6 +849,7 @@ export class Engine {
         }
         continue
       }
+      if (instance.driver === "host") continue
       if (!this.runner.alive(instance)) {
         this.lost(instance, "it exited on its own")
         this.background(this.takeDown(instance, variant))

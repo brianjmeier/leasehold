@@ -43,7 +43,8 @@ export type Contention = {
 }
 
 export type Pool = {
-  readonly driver?: "chrome" | "supabase" | "server"
+  readonly host?: string
+  readonly driver?: "chrome" | "supabase" | "server" | "host"
   readonly checkout?: unknown
   readonly command?: string
   readonly readyPath?: string

@@ -21,8 +21,11 @@ export type Full = { readonly loadPerCore: number; readonly memoryFreeMb: number
 // What it has too little of then.
 export type Lacks = "processor" | "memory"
 
-// The load a machine reports follows what runs there by about a minute, so what started since is added to it.
-export const LOAD_FOLLOWS_MS = MINUTE
+// The load a machine reports follows what runs there by about a minute, so what started since is
+// added to it, and less of it the longer it runs.
+const LOAD_FOLLOWS_MS = MINUTE
+export const notYetSeen = (runsFor: number): number =>
+  runsFor < 0 ? 0 : Math.max(0, 1 - runsFor / LOAD_FOLLOWS_MS)
 const EACH_START_ADDS = 2
 const EACH_START_TAKES_MB = 512
 
@@ -33,11 +36,11 @@ export const LATE_ONES_APART_MS = 10_000
 
 export const fullBecause = (
   { load, cores, memoryFreeMb }: { load: number; cores: number; memoryFreeMb: number | null },
-  justStarted: number,
+  unseen: number,
   full: Full,
 ): Lacks | null => {
-  if (memoryFreeMb !== null && memoryFreeMb - justStarted * EACH_START_TAKES_MB < full.memoryFreeMb) return "memory"
-  return load + justStarted * EACH_START_ADDS >= cores * full.loadPerCore ? "processor" : null
+  if (memoryFreeMb !== null && memoryFreeMb - unseen * EACH_START_TAKES_MB < full.memoryFreeMb) return "memory"
+  return load + unseen * EACH_START_ADDS >= cores * full.loadPerCore ? "processor" : null
 }
 
 export const hasCapacity = (running: number, ahead: number, limit: number): boolean => running + ahead < limit

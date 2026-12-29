@@ -36,8 +36,19 @@ export const COMMANDS: Pool = {
   strays: null,
 }
 
-// Only a host that sees each command before it starts can hold one back, so a client on its own is not offered it.
-export const withCommands = (config: Config): Config => ({
+// A turn runs in the program the host already owns. There is no child to start or recover.
+const agentTurns = (host: string): Pool => ({
+  ...COMMANDS,
+  name: "agents",
+  description: "An automatic turn of an agent.",
+  driver: "host",
+  host,
+  maxRunning: 8,
+  slots: 256,
+  variants: { slot: { ...COMMANDS.variants.slot!, start: [], readyMessage: "The turn can start." } },
+})
+
+export const withCommands = (config: Config, host: string): Config => ({
   ...config,
-  pools: { ...config.pools, commands: COMMANDS },
+  pools: { ...config.pools, commands: COMMANDS, agents: agentTurns(host) },
 })
