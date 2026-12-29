@@ -4,7 +4,7 @@ import { inspect } from "./supabase/files.ts"
 import { needs } from "./supabase/index.ts"
 
 type Options = {
-  driver?: "chrome" | "supabase" | "server"
+  driver?: "chrome" | "supabase" | "server" | "host"
   checkout?: unknown
   command?: string
   readyPath?: string

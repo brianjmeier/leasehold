@@ -16,13 +16,13 @@ export class Views {
   private readonly config: Config
   private readonly state: State
   private readonly now: () => number
-  private readonly lacks: () => Lacks | null
+  private readonly lacks: (lease: Lease) => Lacks | null
 
   constructor(
     config: Config,
     state: State,
     now: () => number,
-    lacks: () => Lacks | null,
+    lacks: (lease: Lease) => Lacks | null,
   ) {
     this.config = config
     this.state = state
@@ -59,7 +59,7 @@ export class Views {
         ? Math.max(0, lease.usedAt + (lease.launch?.idleMs ?? pool.idleMs) - now)
         : null
     const most = this.state.limits?.[lease.pool] ?? pool?.maxRunning ?? 0
-    const lacks = lease.state === "queued" && this.running(lease.pool) < most ? this.lacks() : null
+    const lacks = lease.state === "queued" && this.running(lease.pool) < most ? this.lacks(lease) : null
     const outputs = lease.state === "ready" && instance !== null ? instance.outputs : null
     return {
       id: lease.id,

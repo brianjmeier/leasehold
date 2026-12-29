@@ -38,7 +38,7 @@ export async function runWorker(home: string) {
       db.close()
     }
   }
-  const config = { ...withCommands(loadConfig(undefined, home)), home }
+  const config = { ...withCommands(loadConfig(undefined, home), process.env.LEASEHOLD_HOST_ID ?? String(process.ppid)), home }
   const runtime = await openPools(config)
   const { engine } = runtime
   const defaults = { ...defaultMcpOptions({}), notify: false, waitMs: 0 }
