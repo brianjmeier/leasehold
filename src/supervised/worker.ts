@@ -56,31 +56,13 @@ export async function runWorker(home: string) {
     const holder = { id: owner, pid: host.temporary === true ? process.ppid : null, label: null }
     const { tools } = await leaseTools(service, { ...defaults, holder, pools: pool ? [pool] : null })
     if (host.summary === true) {
-      const latest = new Map<string, ReturnType<typeof engine.list>[number]>()
-      for (const row of engine.list({ pool, all: true })) {
-        if (owner === "board" || owner === row.holder.id) latest.set(row.holder.id, row)
-      }
-      // The board receives a redacted inventory, never credentials or environment values.
       return tools
         .filter((tool) => tool.name === "held")
         .map((tool) => ({
           ...tool,
           call: async () => ({
             text: "Pool inventory",
-            data: [...latest.values()]
-              .filter((row) => row.state !== "released")
-              .map(({ id, holder, state, variant, keep, position, port, label, stoppedForMs, diskMb }) => ({
-                id,
-                owner: holder.id,
-                state,
-                variant,
-                keep,
-                position,
-                port,
-                label: label ?? null,
-                stoppedForMs: stoppedForMs ?? null,
-                diskMb: diskMb ?? null,
-              })),
+            data: engine.inventory(pool, owner === "board" ? null : owner),
           }),
         }))
     }

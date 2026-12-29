@@ -727,3 +727,21 @@ test("an agent's place cannot hold up its own resource on a single core", async 
   await engine.drain()
   assert.equal(engine.lease(waiting.id).state, "queued")
 })
+
+
+test("inventory keeps queue positions without exposing connection details or reading machine pressure", async () => {
+  const { engine, runner } = setup({ web: proc({ maxRunning: 2 }) })
+  engine.ask({ pool: "web", holder: holder("a") })
+  await engine.drain()
+  engine.full({ loadPerCore: 1, memoryFreeMb: 1024 })
+  runner.has = { ...runner.has, load: 100 }
+  engine.ask({ pool: "web", holder: holder("b") })
+  engine.ask({ pool: "web", holder: holder("c") })
+  runner.room = () => {
+    throw new Error("machine readings unavailable")
+  }
+  const rows = engine.inventory("web", null)
+  assert.deepEqual(rows.map((row) => [row.owner, row.position]), [["a", null], ["b", 1], ["c", 2]])
+  assert.deepEqual(engine.inventory("web", "c"), [rows[2]])
+  assert.ok(!JSON.stringify(rows).includes("http://"))
+})

@@ -3,6 +3,10 @@ import { ANSWER_WITHIN_MS, type Lacks } from "../../core/policy.ts"
 import { fill, type Config } from "../config.ts"
 import { askedAt, isActive, keptBy, varsOf, RUNNING, type Instance, type Lease, type State } from "./model.ts"
 
+type Filter = { holder?: string | null; pool?: string | null; all?: boolean }
+type Pressure = (lease: Lease) => Lacks | null
+type Wait = { position: number; running: number; most: number; lacks: Lacks | null }
+
 const DAY = 24 * 3_600_000
 
 export const duration = (ms: number): string => {
@@ -16,18 +20,18 @@ export class Views {
   private readonly config: Config
   private readonly state: State
   private readonly now: () => number
-  private readonly lacks: (lease: Lease) => Lacks | null
+  private readonly pressure: () => Pressure
 
   constructor(
     config: Config,
     state: State,
     now: () => number,
-    lacks: (lease: Lease) => Lacks | null,
+    pressure: () => Pressure,
   ) {
     this.config = config
     this.state = state
     this.now = now
-    this.lacks = lacks
+    this.pressure = pressure
   }
 
   instanceOf(lease: Lease): Instance | null {
@@ -48,18 +52,32 @@ export class Views {
       : `${data} is kept until you release it or end`
   }
 
-  view(lease: Lease): LeaseView {
+  private waits(detail: boolean) {
+    let pressure: Pressure | undefined
+    const pools = new Map<string, { running: number; most: number; positions: Map<string, number> }>()
+    return (lease: Lease): Wait | null => {
+      if (lease.state !== "queued") return null
+      const pool = lease.pool
+      let line = pools.get(pool)
+      if (!line) {
+        const positions = new Map(this.queue(pool).map((one, i) => [one.id, i + 1]))
+        line = { positions, running: this.running(pool), most: this.maximum(pool) }
+        pools.set(pool, line)
+      }
+      const { running, most, positions } = line
+      const lacks = detail && running < most ? (pressure ??= this.pressure())(lease) : null
+      return { running, most, position: positions.get(lease.id)!, lacks }
+    }
+  }
+
+  view(lease: Lease, wait = lease.state === "queued" ? this.waits(true)(lease) : null): LeaseView {
     const pool = this.config.pools[lease.pool]
     const instance = this.instanceOf(lease)
     const now = this.now()
-    const position =
-      lease.state === "queued" ? this.queue(lease.pool).findIndex((one) => one.id === lease.id) + 1 : null
     const idleLeftMs =
       lease.state === "ready" && !lease.keep && pool !== undefined
         ? Math.max(0, lease.usedAt + (lease.launch?.idleMs ?? pool.idleMs) - now)
         : null
-    const most = this.state.limits?.[lease.pool] ?? pool?.maxRunning ?? 0
-    const lacks = lease.state === "queued" && this.running(lease.pool) < most ? this.lacks(lease) : null
     const outputs = lease.state === "ready" && instance !== null ? instance.outputs : null
     return {
       id: lease.id,
@@ -78,20 +96,19 @@ export class Views {
       port: lease.state === "ready" ? (instance?.port ?? null) : null,
       envFile: lease.envFile,
       keep: lease.keep,
-      position,
+      position: wait?.position ?? null,
       idleLeftMs,
       asked: lease.asked,
-      message: this.messageOf(lease, instance, position, idleLeftMs, lacks),
-      ...(lacks === null ? {} : { lacks }),
+      message: this.messageOf(lease, instance, idleLeftMs, wait),
+      ...(wait?.lacks ? { lacks: wait.lacks } : {}),
     }
   }
 
   private messageOf(
     lease: Lease,
     instance: Instance | null,
-    position: number | null,
     idleLeftMs: number | null,
-    lacks: Lacks | null,
+    wait: Wait | null,
   ): string {
     const what = `${lease.variant} ${lease.pool}`
     const pool = this.config.pools[lease.pool]
@@ -100,9 +117,8 @@ export class Views {
       const why = instance.cleanupWhy === undefined ? "" : ` That keeps failing (${instance.cleanupWhy}), and is tried again.`
       return `Lease ${lease.id}: your ${what} waits for its earlier containers to close.${why} You will be told when it is ready; do not start one yourself.${changed}`
     }
-    if (lease.state === "queued") {
-      const most = this.state.limits?.[lease.pool] ?? pool?.maxRunning ?? 0
-      const running = this.running(lease.pool)
+    if (wait) {
+      const { running, most, position, lacks } = wait
       const room =
         lacks === null
           ? `room (${running} of ${most} running, you are number ${position} in line)`
@@ -142,18 +158,41 @@ export class Views {
     return `${head}${changed}${env}${idle}${asked}`
   }
 
-  list(
-    filter: { readonly holder?: string | null; readonly pool?: string | null; readonly all?: boolean } = {},
-  ): LeaseView[] {
+  private matching(filter: Filter) {
     return Object.values(this.state.leases)
-      .filter(
-        (one) =>
-          (filter.all === true || isActive(one)) &&
-          (filter.holder == null || one.holder.id === filter.holder) &&
-          (filter.pool == null || one.pool === filter.pool),
+      .filter((one) =>
+        (filter.all === true || isActive(one)) &&
+        (filter.holder == null || one.holder.id === filter.holder) &&
+        (filter.pool == null || one.pool === filter.pool),
       )
       .sort((a, b) => a.createdAt - b.createdAt)
-      .map((one) => this.view(one))
+  }
+
+  list(filter: Filter = {}): LeaseView[] {
+    const wait = this.waits(true)
+    return this.matching(filter).map((one) => this.view(one, wait(one)))
+  }
+
+  // Only the last lease per owner goes to the board, without messages or connection values.
+  inventory(pool: string | undefined, holder: string | null) {
+    const latest = new Map(this.matching({ pool, holder, all: true }).map((one) => [one.holder.id, one]))
+    const wait = this.waits(false)
+    return [...latest.values()].filter((one) => one.state !== "released").map((one) => ({
+      id: one.id,
+      owner: one.holder.id,
+      state: one.state,
+      variant: one.variant,
+      keep: one.keep,
+      position: wait(one)?.position ?? null,
+      port: one.state === "ready" ? (this.instanceOf(one)?.port ?? null) : null,
+      label: one.launch?.label ?? null,
+      stoppedForMs: one.state === "stopped" ? this.stoppedFor(one) : null,
+      diskMb: one.state === "stopped" ? (one.diskMb ?? null) : null,
+    }))
+  }
+
+  maximum(pool: string): number {
+    return this.state.limits?.[pool] ?? this.config.pools[pool]?.maxRunning ?? 0
   }
 
   pools(): readonly PoolView[] {
@@ -165,7 +204,7 @@ export class Views {
       variants: Object.keys(pool.variants),
       defaultVariant: pool.defaultVariant,
       running: this.running(pool.name),
-      maxRunning: this.state.limits?.[pool.name] ?? pool.maxRunning,
+      maxRunning: this.maximum(pool.name),
       waiting: this.queue(pool.name).length,
       idleMs: pool.idleMs,
     }))
@@ -175,9 +214,9 @@ export class Views {
     return Object.values(this.state.instances).filter((one) => one.pool === pool && RUNNING.includes(one.state)).length
   }
 
-  queue(pool: string): Lease[] {
+  queue(pool: string | null): Lease[] {
     return Object.values(this.state.leases)
-      .filter((one) => one.pool === pool && one.state === "queued")
+      .filter((one) => one.state === "queued" && (pool === null ? Object.hasOwn(this.config.pools, one.pool) : one.pool === pool))
       .sort((a, b) => (this.state.full ? askedAt(a) - askedAt(b) : a.createdAt - b.createdAt)) // stable: same-millisecond asks keep their order
   }
 }
